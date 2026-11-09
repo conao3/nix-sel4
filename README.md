@@ -5,6 +5,7 @@
 <p align="center"><strong>Build seL4 Microkit systems from Nix: SDK, protection domains and a QEMU runner</strong></p>
 
 <p align="center">
+  <a href="https://github.com/conao3/nix-sel4/actions/workflows/ci.yml"><img src="https://github.com/conao3/nix-sel4/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/nix-sel4" alt="License: Apache-2.0"></a>
   <a href="flake.nix"><img src="https://img.shields.io/badge/Nix-flake-5277C3?logo=nixos&logoColor=white" alt="Nix flake"></a>
   <a href="pkgs/microkit-sdk.nix"><img src="https://img.shields.io/badge/Microkit_SDK-2.3.0-blue" alt="Microkit SDK 2.3.0"></a>
