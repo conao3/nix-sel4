@@ -102,8 +102,6 @@
             ];
           }) qemuBoards
         )
-        // {
-        }
       );
 
       # Everything an upstream Microkit tutorial expects: the `microkit` tool,
