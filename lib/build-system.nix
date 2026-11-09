@@ -23,11 +23,11 @@
 let
   boardInfo =
     boards.${board}
-      or (throw "nix-sel4: 未知の board '${board}' です。boards.nix にある ${toString (lib.length (lib.attrNames boards))} 個のいずれかを指定してください");
+      or (throw "nix-sel4: unknown board '${board}'. Choose one of the ${toString (lib.length (lib.attrNames boards))} boards in boards.nix");
 
   configOk =
     lib.throwIf (!lib.elem config boardInfo.configs)
-      "nix-sel4: board '${board}' は config '${config}' を持ちません (利用できるのは ${lib.concatStringsSep ", " boardInfo.configs})";
+      "nix-sel4: board '${board}' has no config '${config}' (available: ${lib.concatStringsSep ", " boardInfo.configs})";
 
   systemFile = if lib.isString system then builtins.toFile "${name}.system" system else system;
 
@@ -46,10 +46,10 @@ let
 
   imagesOk =
     lib.throwIf (missing != [ ])
-      "nix-sel4: system description の program_image ${lib.concatStringsSep ", " missing} に対応する derivation が pds にありません"
+      "nix-sel4: pds has no derivation for the program_image ${lib.concatStringsSep ", " missing} in the system description"
       (
         lib.throwIf (unused != [ ])
-          "nix-sel4: pds の ${lib.concatStringsSep ", " unused} は system description の program_image から参照されていません"
+          "nix-sel4: no program_image in the system description refers to ${lib.concatStringsSep ", " unused} in pds"
       );
 
   searchPath = runCommand "${name}-search-path" { } ''
@@ -110,7 +110,7 @@ let
         '';
       }
     else
-      throw "nix-sel4: board '${board}' は QEMU で起動できません。実機向けに .image を書き込んでください";
+      throw "nix-sel4: QEMU cannot boot board '${board}'. Write .image to the real board";
 in
 lib.seq configOk (
   lib.seq imagesOk {

@@ -25,18 +25,18 @@
 let
   boardInfo =
     boards.${board}
-      or (throw "nix-sel4: 未知の board '${board}' です。boards.nix にある ${toString (lib.length (lib.attrNames boards))} 個のいずれかを指定してください");
+      or (throw "nix-sel4: unknown board '${board}'. Choose one of the ${toString (lib.length (lib.attrNames boards))} boards in boards.nix");
 
   _ =
     lib.throwIf (!lib.elem config boardInfo.configs)
-      "nix-sel4: board '${board}' は config '${config}' を持ちません (利用できるのは ${lib.concatStringsSep ", " boardInfo.configs})";
+      "nix-sel4: board '${board}' has no config '${config}' (available: ${lib.concatStringsSep ", " boardInfo.configs})";
 
   crossPkgs =
     {
       aarch64 = pkgsCross.aarch64-embedded;
       riscv64 = pkgsCross.riscv64-embedded;
     }
-    .${boardInfo.arch} or (throw "nix-sel4: arch '${boardInfo.arch}' 向けのクロスツールチェーンは未対応です");
+    .${boardInfo.arch} or (throw "nix-sel4: no supported cross toolchain for arch '${boardInfo.arch}'");
 
   archCFlags =
     {
@@ -97,7 +97,7 @@ lib.seq _ (
       ''}
 
       if [ ''${#srcFiles[@]} -eq 0 ]; then
-        echo "nix-sel4: ${name} にコンパイル対象のソースがありません" >&2
+        echo "nix-sel4: ${name} has no source files to compile" >&2
         exit 1
       fi
 

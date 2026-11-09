@@ -45,21 +45,21 @@ let
 
   checkMemoryRegion =
     name: mr:
-    lib.throwIf (!(mr ? size)) "nix-sel4: memory region '${name}' に size がありません" (
+    lib.throwIf (!(mr ? size)) "nix-sel4: memory region '${name}' has no size" (
       lib.throwIf (
         !lib.isInt mr.size
-      ) "nix-sel4: memory region '${name}' の size は整数で書いてください (0x1000 は 4096)" true
+      ) "nix-sel4: write the size of memory region '${name}' as an integer (0x1000 is 4096)" true
     );
 
   checkMap =
     pdName: m:
-    lib.throwIf (!(m ? mr)) "nix-sel4: PD '${pdName}' の map に mr がありません" (
+    lib.throwIf (!(m ? mr)) "nix-sel4: a map in PD '${pdName}' has no mr" (
       lib.throwIf (!lib.elem m.mr mrNames)
-        "nix-sel4: PD '${pdName}' の map が未定義の memory region '${m.mr}' を参照しています"
+        "nix-sel4: a map in PD '${pdName}' refers to the undefined memory region '${m.mr}'"
         (
           lib.throwIf (
             !(m ? vaddr) || !lib.isInt m.vaddr
-          ) "nix-sel4: PD '${pdName}' の map '${m.mr}' に整数の vaddr がありません" true
+          ) "nix-sel4: map '${m.mr}' in PD '${pdName}' has no integer vaddr" true
         )
     );
 
@@ -80,15 +80,15 @@ let
       bad = lib.filter (p: p.a.end > p.b.start) pairs;
     in
     lib.throwIf (bad != [ ]) (
-      "nix-sel4: PD '${pdName}' の map が重なっています: "
+      "nix-sel4: maps overlap in PD '${pdName}': "
       + lib.concatMapStringsSep ", " (
-        p: "${p.a.mr} (${hex p.a.start}-${hex p.a.end}) と ${p.b.mr} (${hex p.b.start}-)"
+        p: "${p.a.mr} (${hex p.a.start}-${hex p.a.end}) and ${p.b.mr} (${hex p.b.start}-)"
       ) bad
     ) true;
 
   checkPd =
     name: pd:
-    lib.throwIf (!(pd ? programImage)) "nix-sel4: PD '${name}' に programImage がありません" (
+    lib.throwIf (!(pd ? programImage)) "nix-sel4: PD '${name}' has no programImage" (
       lib.all lib.id (map (checkMap name) (pd.maps or [ ])) && checkOverlap name (pd.maps or [ ])
     );
 
@@ -99,10 +99,10 @@ let
       names = map (e: e.pd) ends;
       unknown = lib.subtractLists pdNames names;
     in
-    lib.throwIf (lib.length ends != 2) "nix-sel4: channel の ends はちょうど 2 つ書いてください" (
+    lib.throwIf (lib.length ends != 2) "nix-sel4: give each channel exactly 2 ends" (
       lib.throwIf (
         unknown != [ ]
-      ) "nix-sel4: channel が未定義の PD ${lib.concatStringsSep ", " unknown} を参照しています" true
+      ) "nix-sel4: a channel refers to undefined PDs: ${lib.concatStringsSep ", " unknown}" true
     );
 
   validated =
@@ -126,7 +126,7 @@ let
       id = if explicit != null then explicit else firstFree used;
     in
     lib.throwIf (id > maxChannelId)
-      "nix-sel4: PD '${pdName}' の channel id が ${toString maxChannelId} を超えました"
+      "nix-sel4: a channel id of PD '${pdName}' exceeds ${toString maxChannelId}"
       {
         inherit id;
         state = state // {
