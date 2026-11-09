@@ -1,6 +1,30 @@
+<p align="center">
+  <img src="docs/assets/banner.png" alt="nix-sel4: build seL4 Microkit systems from Nix" width="880">
+</p>
+
+<p align="center"><strong>Build seL4 Microkit systems from Nix: SDK, protection domains and a QEMU runner</strong></p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/nix-sel4" alt="License: Apache-2.0"></a>
+  <a href="flake.nix"><img src="https://img.shields.io/badge/Nix-flake-5277C3?logo=nixos&logoColor=white" alt="Nix flake"></a>
+  <a href="pkgs/microkit-sdk.nix"><img src="https://img.shields.io/badge/Microkit_SDK-2.3.0-blue" alt="Microkit SDK 2.3.0"></a>
+  <a href="https://github.com/conao3/nix-sel4/stargazers"><img src="https://img.shields.io/github/stars/conao3/nix-sel4?style=flat" alt="GitHub stars"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-it-provides">What it provides</a> ·
+  <a href="#supported-boards">Supported boards</a> ·
+  <a href="#examples">Examples</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="https://github.com/conao3/nix-sel4-example">Template repository</a>
+</p>
+
 # nix-sel4
 
-Nix tooling for building [seL4 Microkit](https://docs.sel4.systems/projects/microkit/) systems. It packages the Microkit SDK, cross-compiles protection domains, renders the system description, runs the `microkit` tool and hands back a QEMU runner, so a booting seL4 system is one command away:
+Nix tooling for building [seL4 Microkit](https://docs.sel4.systems/projects/microkit/) systems. It packages the Microkit SDK, cross-compiles protection domains, renders the system description, runs the `microkit` tool and hands back a QEMU runner, so a booting seL4 system is one command away.
+
+## Quick start
 
 ```sh
 nix run github:conao3/nix-sel4
@@ -18,7 +42,7 @@ Quit QEMU with `Ctrl-A` then `x`.
 
 ## Why
 
-Getting a first Microkit system to boot normally means downloading the SDK tarball by hand, pointing `MICROKIT_SDK` at it, installing an `aarch64-none-elf` toolchain, writing a Makefile that stitches together the per-board `libmicrokit.a` and linker script, writing the system description XML, and finding the right `qemu-system-aarch64` incantation for your board. This flake does all of that.
+To boot a first Microkit system by hand, you download the SDK tarball, point `MICROKIT_SDK` at it, install an `aarch64-none-elf` toolchain, write a Makefile that stitches together the per-board `libmicrokit.a` and linker script, write the system description XML, and find the right `qemu-system-aarch64` incantation for your board. This flake handles each of those steps for you.
 
 ## What it provides
 
@@ -26,7 +50,7 @@ The overlay adds two attributes to your package set:
 
 | attr | content |
 |---|---|
-| `microkit-sdk` | The official SDK (currently 2.3.0), installed verbatim. `bin/microkit` is statically linked, so nothing is patched |
+| `microkit-sdk` | The official SDK (currently 2.3.0), installed verbatim. `bin/microkit` is statically linked, so the package patches nothing |
 | `microkitTools` | `buildProtectionDomain`, `buildSystem`, `mkSystemDescription`, plus the `boards` and `qemuBoards` tables |
 
 ### `microkitTools.buildProtectionDomain`
@@ -44,9 +68,9 @@ microkitTools.buildProtectionDomain {
 
 Optional arguments: `sources` (explicit file list relative to `src`), `extraCFlags`, `extraLDFlags`, `extraLibs`, `nativeBuildInputs`, `sdk`, `meta`.
 
-The toolchain is picked from the board's architecture: `pkgsCross.aarch64-embedded` for AArch64 boards and `pkgsCross.riscv64-embedded` for RISC-V ones. The compiler and linker flags match the ones the SDK's own examples use.
+The board's architecture picks the toolchain: `pkgsCross.aarch64-embedded` for AArch64 boards and `pkgsCross.riscv64-embedded` for RISC-V ones. The compiler and linker flags match the ones the SDK's own examples use.
 
-The result carries `passthru.programImage` (`"hello.elf"`), which is what the system description's `program_image` must refer to.
+The result carries `passthru.programImage` (`"hello.elf"`). The system description's `program_image` must refer to this name.
 
 ### `microkitTools.buildSystem`
 
@@ -62,7 +86,9 @@ microkitTools.buildSystem {
 }
 ```
 
-Returns an attribute set:
+Optional arguments: `sdk`, and `extraFlags` (extra arguments for the `microkit` tool).
+
+It returns an attribute set:
 
 | attr | content |
 |---|---|
@@ -71,12 +97,13 @@ Returns an attribute set:
 | `qemu` | App derivation that boots `image` under QEMU, for boards that support it |
 | `sdk` | The SDK used for this build |
 | `searchPath` | The `--search-path` tree handed to the `microkit` tool |
+| `boardInfo` | The board's entry from `boards` |
 
-The `program_image` entries in the system description are matched against the keys of `pds` during evaluation, so a typo in either fails before anything is compiled.
+During evaluation, `buildSystem` matches the `program_image` entries in the system description against the keys of `pds`. A typo in either side fails before anything compiles.
 
 ### `microkitTools.mkSystemDescription`
 
-Renders the system description XML from an attribute set. Addresses and sizes are plain Nix integers.
+Renders the system description XML from an attribute set. You write addresses and sizes as plain Nix integers.
 
 ```nix
 microkitTools.mkSystemDescription {
@@ -106,20 +133,20 @@ microkitTools.mkSystemDescription {
 }
 ```
 
-Writing the description in Nix buys you evaluation-time checks that the XML alone cannot give:
+When you write the description in Nix, evaluation runs checks that the XML alone cannot give you:
 
-- channel and IRQ identifiers are allocated per protection domain, out of the same identifier space the kernel uses, and refuse to exceed 62
-- `map` entries that name a memory region which does not exist are rejected
-- two mappings that overlap inside one protection domain are rejected, with both regions named
-- every `channel` end must name a declared protection domain
+- the generator allocates channel and IRQ identifiers per protection domain, out of the same identifier space the kernel uses, and refuses to go past 62
+- a `map` entry that names a memory region you did not declare fails
+- two mappings that overlap inside one protection domain fail, and the error names both regions
+- each `channel` end must name a declared protection domain
 
-Anything the generator does not cover can still be written by hand: `buildSystem` accepts a `.system` file directly.
+For anything the generator does not cover, write the XML by hand: `buildSystem` accepts a `.system` file directly.
 
 ## Supported boards
 
-Every board the SDK ships, 28 of them, is described in [`lib/boards.nix`](lib/boards.nix) with its architecture and the configurations it offers. Three of them boot under the `qemu` runner: `qemu_virt_aarch64`, `qemu_virt_aarch64_el1` and `qemu_virt_riscv64`. For the rest, build `image` and flash it the way the board's manual describes.
+[`lib/boards.nix`](lib/boards.nix) lists all 28 boards the SDK ships, with each board's architecture and the configurations it offers. Three of them boot under the `qemu` runner: `qemu_virt_aarch64`, `qemu_virt_aarch64_el1` and `qemu_virt_riscv64`. For the rest, build `image` and flash it the way the board's manual describes.
 
-Protection domains can be cross-compiled for the AArch64 and RISC-V boards. The two x86-64 boards are described but their toolchain is not wired up yet.
+`buildProtectionDomain` cross-compiles for the AArch64 and RISC-V boards. `lib/boards.nix` lists the two x86-64 boards too, but their toolchain is not wired up yet.
 
 ## Development shell
 
@@ -137,10 +164,10 @@ make BUILD_DIR=build MICROKIT_BOARD=qemu_virt_aarch64 MICROKIT_CONFIG=debug MICR
 
 ## Examples
 
-- [`examples/hello`](examples/hello) — one protection domain that prints on the debug console.
-- [`examples/pingpong`](examples/pingpong) — two protection domains sharing a memory region and a channel. The channel identifier and the shared mapping address reach the C code through `setvar_id` and `setvar_vaddr`, so neither is hardcoded.
+- [`examples/hello`](examples/hello): one protection domain that prints on the debug console.
+- [`examples/pingpong`](examples/pingpong): two protection domains sharing a memory region and a channel. The channel identifier and the shared mapping address reach the C code through `setvar_id` and `setvar_vaddr`, so the C code hardcodes neither.
 
-Both are wired into `nix flake check`, which boots them under QEMU and asserts the expected console output. `hello` is booted on all three QEMU boards, so the AArch64, AArch64-at-EL1 and RISC-V paths are all covered.
+`nix flake check` boots both under QEMU and asserts the expected console output. It boots `hello` on all three QEMU boards, which covers the AArch64, AArch64-at-EL1 and RISC-V paths.
 
 ```sh
 nix run github:conao3/nix-sel4#hello-qemu
@@ -148,14 +175,14 @@ nix run github:conao3/nix-sel4#pingpong-qemu
 nix build github:conao3/nix-sel4#hello-report && cat result/report.txt
 ```
 
-[nix-sel4-example](https://github.com/conao3/nix-sel4-example) is a standalone repository you can clone as a starting point for your own system.
+To start your own system, clone [nix-sel4-example](https://github.com/conao3/nix-sel4-example), a standalone repository built on this flake.
 
 ## Usage
 
 ```nix
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     nix-sel4.url = "github:conao3/nix-sel4";
     nix-sel4.inputs.nixpkgs.follows = "nixpkgs";
   };
@@ -198,22 +225,22 @@ nix build github:conao3/nix-sel4#hello-report && cat result/report.txt
 
 ## Requirements
 
-`x86_64-linux` or `aarch64-linux`. QEMU emulates the target architecture, so no KVM and no seL4 hardware is needed to run the examples.
+`x86_64-linux` or `aarch64-linux`. QEMU emulates the target architecture, so you need neither KVM nor seL4 hardware to run the examples.
 
 ## Related work
 
 [seL4-nix-utils](https://github.com/DLR-FT/seL4-nix-utils) covers the seL4 ecosystem broadly from Nix: the kernel, sel4test across simulated and physical targets, CAmkES, U-Boot for specific boards, and a Microkit SDK built from source together with a `microkit` development shell. If you want the SDK compiled rather than downloaded, or you work outside Microkit, start there.
 
-nix-sel4 is narrower and starts where that shell ends. It stays inside Microkit and provides the layer that turns a system description plus a few C files into a bootable image: `buildProtectionDomain`, `buildSystem`, `mkSystemDescription` with its evaluation-time checks, a board table carrying QEMU invocations, and a `nix run` that boots. The SDK here is the official pre-built release tarball, which keeps the closure small at the cost of trusting the published binaries. `buildSystem` and `buildProtectionDomain` both take an `sdk` argument, so another SDK derivation can be substituted.
+nix-sel4 is narrower and starts where that shell ends. It stays inside Microkit and provides the layer that turns a system description plus a few C files into a bootable image: `buildProtectionDomain`, `buildSystem`, `mkSystemDescription` with its evaluation-time checks, a board table carrying QEMU invocations, and a `nix run` that boots. The SDK here is the official pre-built release tarball, which keeps the closure small at the cost of trusting the published binaries. `buildSystem` and `buildProtectionDomain` both take an `sdk` argument, so you can substitute another SDK derivation.
 
 Other Nix work in this space: [seL4-verification-reproducibility](https://github.com/coliasgroup/seL4-verification-reproducibility) (Nix expressions for reproducing the verification results), [sel4-nix-shells](https://github.com/sledgehammervampire/sel4-nix-shells) and [chrysopolis](https://github.com/byzantine-systems/chrysopolis) (a BEAM runtime on seL4, Nix and LionsOS).
 
 ## Related
 
-- [seL4/microkit](https://github.com/seL4/microkit) — the framework and the SDK this builds on
-- [seL4/rust-sel4](https://github.com/seL4/rust-sel4) — Rust bindings, including a `sel4-microkit` crate
-- [LionsOS](https://lionsos.org/) — a modular OS built out of Microkit components
-- [nix-msb](https://github.com/conao3/nix-msb) — the same idea for microsandbox microVMs
+- [seL4/microkit](https://github.com/seL4/microkit): the framework and the SDK this builds on
+- [seL4/rust-sel4](https://github.com/seL4/rust-sel4): Rust bindings, including a `sel4-microkit` crate
+- [LionsOS](https://lionsos.org/): a modular OS built out of Microkit components
+- [nix-msb](https://github.com/conao3/nix-msb): the same idea for microsandbox microVMs
 
 ## License
 
