@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#what-it-provides">What it provides</a> ·
-  <a href="#supported-boards">Supported boards</a> ·
-  <a href="#examples">Examples</a> ·
-  <a href="#usage">Usage</a> ·
+  <a href="#quick-start">Quick start</a> |
+  <a href="#what-it-provides">What it provides</a> |
+  <a href="#supported-boards">Supported boards</a> |
+  <a href="#examples">Examples</a> |
+  <a href="#usage">Usage</a> |
   <a href="https://github.com/conao3/nix-sel4-example">Template repository</a>
 </p>
 
