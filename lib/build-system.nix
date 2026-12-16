@@ -33,33 +33,39 @@ let
 
   xml = if lib.isString system then system else builtins.readFile system;
 
-  declaredImages = lib.unique (
-    map (m: lib.elemAt m 0) (
-      lib.filter lib.isList (builtins.split ''<program_image[^>]*path="([^"]+)"'' xml)
-    )
-  );
+  declaredImages = (import ./xml.nix { inherit lib; }).imagePaths xml;
 
   providedImages = lib.attrNames pds;
+
+  # pds supplies individual files, not directory trees. Enforce that before
+  # creating symlinks and keep each file name as one shell argument.
+  invalidImages = lib.filter (
+    image: image == "" || image == "." || image == ".." || lib.hasInfix "/" image
+  ) (lib.unique (declaredImages ++ providedImages));
 
   missing = lib.subtractLists providedImages declaredImages;
   unused = lib.subtractLists declaredImages providedImages;
 
   imagesOk =
-    lib.throwIf (missing != [ ])
-      "nix-sel4: pds has no derivation for the program_image ${lib.concatStringsSep ", " missing} in the system description"
+    lib.throwIf (invalidImages != [ ])
+      "nix-sel4: program_image paths and pds keys must be file names, without directories: ${lib.concatStringsSep ", " invalidImages}"
       (
-        lib.throwIf (unused != [ ])
-          "nix-sel4: no program_image in the system description refers to ${lib.concatStringsSep ", " unused} in pds"
+        lib.throwIf (missing != [ ])
+          "nix-sel4: pds has no derivation for the program_image ${lib.concatStringsSep ", " missing} in the system description"
+          (
+            lib.throwIf (unused != [ ])
+              "nix-sel4: no program_image in the system description refers to ${lib.concatStringsSep ", " unused} in pds"
+          )
       );
 
   searchPath = runCommand "${name}-search-path" { } ''
     mkdir -p $out
     ${lib.concatStringsSep "\n" (
       lib.mapAttrsToList (image: drv: ''
-        if [ -d "${drv}" ]; then
-          ln -s "${drv}/${image}" "$out/${image}"
+        if [ -d ${lib.escapeShellArg (toString drv)} ]; then
+          ln -s -- ${lib.escapeShellArg "${drv}/${image}"} "$out"/${lib.escapeShellArg image}
         else
-          ln -s "${drv}" "$out/${image}"
+          ln -s -- ${lib.escapeShellArg (toString drv)} "$out"/${lib.escapeShellArg image}
         fi
       '') pds
     )}
@@ -91,7 +97,7 @@ let
       ''
         mkdir -p $out $report
 
-        ${sdk}/bin/microkit ${systemFile} \
+        ${sdk}/bin/microkit ${lib.escapeShellArg "${systemFile}"} \
           --board ${board} \
           --config ${config} \
           --search-path ${searchPath} \

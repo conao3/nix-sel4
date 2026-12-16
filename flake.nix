@@ -32,21 +32,39 @@
       bootCheck =
         pkgs: name: example: expected:
         pkgs.runCommand "${name}-boots" { } ''
-          timeout -s KILL 120 ${example.qemu}/bin/${name}-qemu < /dev/null > console.log 2>&1 || true
+          expected=(${nixpkgs.lib.escapeShellArgs expected})
+          : > console.log
+          timeout --kill-after=2s 120 ${example.qemu}/bin/${name}-qemu < /dev/null > console.log 2>&1 &
+          boot_pid=$!
+          stop_boot() {
+            kill "$boot_pid" 2>/dev/null || true
+            wait "$boot_pid" 2>/dev/null || true
+          }
+          trap stop_boot EXIT
 
-          status=0
-          ${nixpkgs.lib.concatMapStringsSep "\n" (line: ''
-            if ! grep -qF ${nixpkgs.lib.escapeShellArg line} console.log; then
-              echo "missing from the QEMU console: ${line}" >&2
-              status=1
-            fi
-          '') expected}
+          console_ready() {
+            for line in "''${expected[@]}"; do
+              grep -qF -- "$line" console.log || return 1
+            done
+          }
 
-          if [ "$status" -ne 0 ]; then
+          # The guests keep running after printing the expected lines.
+          while kill -0 "$boot_pid" 2>/dev/null && ! console_ready; do
+            sleep 0.2
+          done
+
+          if ! console_ready; then
+            for line in "''${expected[@]}"; do
+              if ! grep -qF -- "$line" console.log; then
+                printf 'missing from the QEMU console: %s\n' "$line" >&2
+              fi
+            done
             cat console.log >&2
             exit 1
           fi
 
+          stop_boot
+          trap - EXIT
           cp console.log $out
         '';
     in
@@ -87,6 +105,8 @@
         in
         {
           inherit (pkgs) microkit-sdk;
+
+          system-description = import ./tests/system-description.nix { inherit pkgs; };
 
           pingpong-boots = bootCheck pkgs "pingpong" examples.pingpong [
             "server: waiting for a notification"

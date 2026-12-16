@@ -100,7 +100,7 @@ It returns an attribute set:
 | `searchPath` | The `--search-path` tree handed to the `microkit` tool |
 | `boardInfo` | The board's entry from `boards` |
 
-During evaluation, `buildSystem` matches the `program_image` entries in the system description against the keys of `pds`. A typo in either side fails before anything compiles.
+During evaluation, `buildSystem` matches the quoted `program_image` paths in the XML against the keys of `pds`. Each path is a file name, not a directory path. A missing image or an unused `pds` key fails before compilation.
 
 ### `microkitTools.mkSystemDescription`
 
@@ -134,12 +134,13 @@ microkitTools.mkSystemDescription {
 }
 ```
 
-When you write the description in Nix, evaluation runs checks that the XML alone cannot give you:
+The generator escapes XML attribute values and validates the description during Nix evaluation:
 
-- the generator allocates channel and IRQ identifiers per protection domain, out of the same identifier space the kernel uses, and refuses to go past 62
-- a `map` entry that names a memory region you did not declare fails
-- two mappings that overlap inside one protection domain fail, and the error names both regions
-- each `channel` end must name a declared protection domain
+- IRQs and channel ends share the ID range 0–61 in each protection domain. Set `id` on either to keep a stable value. Explicit IDs are reserved first, then omitted IDs receive the lowest available number (IRQs before channels). Duplicate IDs and exhausted ID ranges are errors.
+- Region sizes must be positive multiples of their page size (4 KiB by default). Fixed physical addresses and mapped virtual addresses must be aligned; fixed physical regions and maps within the same protection domain cannot overlap.
+- Maps and channel ends must refer to declared regions and protection domains. If specified, priorities must be integers from 0 to 254.
+
+The Microkit SDK still verifies board-specific constraints, such as which page sizes the selected board supports.
 
 For anything the generator does not cover, write the XML by hand: `buildSystem` accepts a `.system` file directly.
 
