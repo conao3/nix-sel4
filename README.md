@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="nix-sel4: build seL4 Microkit systems from Nix" width="880">
+  <img src="docs/assets/banner.png" alt="sel4: build seL4 Microkit systems from Nix" width="880">
 </p>
 
 <p align="center"><strong>Build seL4 Microkit systems from Nix: SDK, protection domains and a QEMU runner</strong></p>
@@ -21,7 +21,7 @@
   <a href="https://github.com/conao3/nix-sel4-example">Template repository</a>
 </p>
 
-# nix-sel4
+# sel4
 
 Nix tooling for building [seL4 Microkit](https://docs.sel4.systems/projects/microkit/) systems. It packages the Microkit SDK, cross-compiles protection domains, renders the system description, runs the `microkit` tool and hands back a QEMU runner, so a booting seL4 system is one command away.
 
