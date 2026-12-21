@@ -5,16 +5,16 @@
 }:
 
 let
-  version = "2.3.0";
+  version = "2.4.0";
 
   sources = {
     "x86_64-linux" = {
       url = "https://github.com/seL4/microkit/releases/download/${version}/microkit-sdk-${version}-linux-x86-64.tar.gz";
-      hash = "sha256-4S5Qf3LIfL9cUU356bDGYQO0IpiFL0TARdVynqPeT4k=";
+      hash = "sha256-ELwwVxOWWgHlK2x1Z86klSsMxN3kvvoubnK43OJxX2s=";
     };
     "aarch64-linux" = {
       url = "https://github.com/seL4/microkit/releases/download/${version}/microkit-sdk-${version}-linux-aarch64.tar.gz";
-      hash = "sha256-mKGL1dkDhsenKlQQg6jhoxKa6DvyfXHGV1mzY0RxiEE=";
+      hash = "sha256-HsEAYjWZWn0QCisIsrYMrCZLhoUghln6eCk0LdN+mmc=";
     };
   };
 
