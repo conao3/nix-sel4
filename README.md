@@ -8,7 +8,7 @@
   <a href="https://github.com/conao3/nix-sel4/actions/workflows/ci.yml"><img src="https://github.com/conao3/nix-sel4/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/nix-sel4" alt="License: Apache-2.0"></a>
   <a href="flake.nix"><img src="https://img.shields.io/badge/Nix-flake-5277C3?logo=nixos&logoColor=white" alt="Nix flake"></a>
-  <a href="pkgs/microkit-sdk.nix"><img src="https://img.shields.io/badge/Microkit_SDK-2.3.0-blue" alt="Microkit SDK 2.3.0"></a>
+  <a href="pkgs/microkit-sdk.nix"><img src="https://img.shields.io/badge/Microkit_SDK-2.4.0-blue" alt="Microkit SDK 2.4.0"></a>
   <a href="https://github.com/conao3/nix-sel4/stargazers"><img src="https://img.shields.io/github/stars/conao3/nix-sel4?style=flat" alt="GitHub stars"></a>
 </p>
 
@@ -51,7 +51,7 @@ The overlay adds two attributes to your package set:
 
 | attr | content |
 |---|---|
-| `microkit-sdk` | The official SDK (currently 2.3.0), installed verbatim. `bin/microkit` is statically linked, so the package patches nothing |
+| `microkit-sdk` | The official SDK (currently 2.4.0), installed verbatim. `bin/microkit` is statically linked, so the package patches nothing |
 | `microkitTools` | `buildProtectionDomain`, `buildSystem`, `mkSystemDescription`, plus the `boards` and `qemuBoards` tables |
 
 ### `microkitTools.buildProtectionDomain`
@@ -69,7 +69,7 @@ microkitTools.buildProtectionDomain {
 
 Optional arguments: `sources` (explicit file list relative to `src`), `extraCFlags`, `extraLDFlags`, `extraLibs`, `nativeBuildInputs`, `sdk`, `meta`.
 
-The board's architecture picks the toolchain: `pkgsCross.aarch64-embedded` for AArch64 boards and `pkgsCross.riscv64-embedded` for RISC-V ones. The compiler and linker flags match the ones the SDK's own examples use.
+The board's architecture picks the toolchain: `pkgsCross.aarch64-embedded` for AArch64 boards and `pkgsCross.riscv64-embedded` for RISC-V ones. The compiler and linker flags match the ones the SDK's own examples use (`-O3`, `-g`, `-Werror`; pass `extraCFlags = [ "-Wno-error" ];` to allow warnings).
 
 The result carries `passthru.programImage` (`"hello.elf"`). The system description's `program_image` must refer to this name.
 
@@ -100,7 +100,9 @@ It returns an attribute set:
 | `searchPath` | The `--search-path` tree handed to the `microkit` tool |
 | `boardInfo` | The board's entry from `boards` |
 
-During evaluation, `buildSystem` matches the quoted `program_image` paths in the XML against the keys of `pds`. Each path is a file name, not a directory path. A missing image or an unused `pds` key fails before compilation.
+For `smp-*` configurations, the `qemu` runner passes `-smp 4`. Any extra arguments given to the runner are forwarded to QEMU (for example, `nix run github:conao3/nix-sel4 -- -s -S` to wait for a GDB connection).
+
+During evaluation, `buildSystem` matches the quoted `program_image` paths in the XML against the keys of `pds`, and checks `board`, `config` and `programImage` when a protection domain derivation exposes them. Each path is a file name, not a directory path. A missing image or an unused `pds` key fails before compilation. Passing a derivation for `system` instead of an XML string or a Nix path triggers import-from-derivation when reading `program_image` paths.
 
 ### `microkitTools.mkSystemDescription`
 
@@ -134,11 +136,21 @@ microkitTools.mkSystemDescription {
 }
 ```
 
+Supported attributes:
+
+| Scope | Required | Optional (defaults) |
+|---|---|---|
+| `memoryRegions.<name>` | `size` | `pageSize` (`4096` alignment), `physAddr` |
+| `protectionDomains.<name>` | `programImage` | `priority` (`0` to `254`), `budget`, `period`, `passive`, `stackSize`, `cpu`, `domain`, `maps` (`[ ]`), `irqs` (`[ ]`) |
+| `maps[*]` | `mr`, `vaddr` | `perms` (`"rw"`), `cached`, `setvarVaddr` |
+| `irqs[*]` | `irq` | `id`, `trigger` (`"level"` or `"edge"`), `setvarId` |
+| `channels[*].ends` | 2 ends (`"pdName"` or `{ pd, ... }`) | `id`, `pp`, `notify`, `setvarId` |
+
 The generator escapes XML attribute values and validates the description during Nix evaluation:
 
-- IRQs and channel ends share the ID range 0–61 in each protection domain. Set `id` on either to keep a stable value. Explicit IDs are reserved first, then omitted IDs receive the lowest available number (IRQs before channels). Duplicate IDs and exhausted ID ranges are errors.
-- Region sizes must be positive multiples of their page size (4 KiB by default). Fixed physical addresses and mapped virtual addresses must be aligned; fixed physical regions and maps within the same protection domain cannot overlap.
-- Maps and channel ends must refer to declared regions and protection domains. If specified, priorities must be integers from 0 to 254.
+- IRQs and channel ends share the ID range 0 to 61 in each protection domain. Set `id` on either to keep a stable value. Explicit IDs are reserved first, then omitted IDs receive the lowest available number (IRQs before channels). Duplicate IDs, exhausted ID ranges and duplicate hardware `irq` numbers across the system are errors.
+- Region sizes must be positive multiples of their page size (4096 bytes by default), and `stackSize` must be a multiple of 4096 bytes. Fixed physical addresses and mapped virtual addresses must be aligned; fixed physical regions and maps within the same protection domain cannot overlap.
+- Maps and channel ends must refer to declared regions and protection domains. Each channel must connect two distinct protection domains and cannot set `pp = true` on both ends. Priorities must be integers from 0 to 254, `budget` and `period` must be positive integers with `budget <= period`, `perms` cannot be write-only (`"w"`), and `setvarVaddr` and `setvarId` must be valid C identifiers.
 
 The Microkit SDK still verifies board-specific constraints, such as which page sizes the selected board supports.
 
@@ -146,7 +158,7 @@ For anything the generator does not cover, write the XML by hand: `buildSystem` 
 
 ## Supported boards
 
-[`lib/boards.nix`](lib/boards.nix) lists all 28 boards the SDK ships, with each board's architecture and the configurations it offers. Three of them boot under the `qemu` runner: `qemu_virt_aarch64`, `qemu_virt_aarch64_el1` and `qemu_virt_riscv64`. For the rest, build `image` and flash it the way the board's manual describes.
+[`lib/boards.nix`](lib/boards.nix) lists all 29 boards the SDK ships, with each board's architecture and the configurations it offers. Three of them boot under the `qemu` runner: `qemu_virt_aarch64`, `qemu_virt_aarch64_el1` and `qemu_virt_riscv64`. For the rest, build `image` and flash it the way the board's manual describes.
 
 `buildProtectionDomain` cross-compiles for the AArch64 and RISC-V boards. `lib/boards.nix` lists the two x86-64 boards too, but their toolchain is not wired up yet.
 
@@ -169,12 +181,12 @@ make BUILD_DIR=build MICROKIT_BOARD=qemu_virt_aarch64 MICROKIT_CONFIG=debug MICR
 - [`examples/hello`](examples/hello): one protection domain that prints on the debug console.
 - [`examples/pingpong`](examples/pingpong): two protection domains sharing a memory region and a channel. The channel identifier and the shared mapping address reach the C code through `setvar_id` and `setvar_vaddr`, so the C code hardcodes neither.
 
-`nix flake check` boots both under QEMU and asserts the expected console output. It boots `hello` on all three QEMU boards, which covers the AArch64, AArch64-at-EL1 and RISC-V paths.
+`nix flake check` boots both under QEMU and asserts the expected console output. It boots `hello` on all three QEMU boards (plus `smp-debug` on AArch64) and `pingpong` on AArch64 and RISC-V.
 
 ```sh
 nix run github:conao3/nix-sel4#hello-qemu
 nix run github:conao3/nix-sel4#pingpong-qemu
-nix build github:conao3/nix-sel4#hello-report && cat result/report.txt
+nix build github:conao3/nix-sel4#hello-report && cat result-report/report.txt
 ```
 
 To start your own system, clone [nix-sel4-example](https://github.com/conao3/nix-sel4-example), a standalone repository built on this flake.
