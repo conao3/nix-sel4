@@ -5,7 +5,7 @@
 # qemu    : present when the board can be booted under QEMU. `package` names
 #           the nixpkgs attribute, `binary` the emulator executable, and
 #           `mkArgs` receives the path of the system image and returns the
-#           full argument list.
+#           base argument list (`buildSystem` appends `-smp 4` for `smp-*`).
 let
   # Both AArch64 QEMU boards boot the same way: QEMU provides EL2 and the
   # Microkit loader drops to EL1 when the kernel was built for it.

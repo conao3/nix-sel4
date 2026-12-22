@@ -5,6 +5,7 @@
   resolveBoard,
   runCommand,
   writeShellApplication,
+  writeText,
 }:
 
 {
@@ -21,11 +22,24 @@
 }:
 
 let
+  nameOk = lib.throwIf (
+    !lib.isString name || builtins.match "^[A-Za-z0-9][A-Za-z0-9._+-]*$" name == null
+  ) "nix-sel4: system name '${toString name}' must match ^[A-Za-z0-9][A-Za-z0-9._+-]*$" true;
+
   boardInfo = resolveBoard board config;
 
-  systemFile = if lib.isString system then builtins.toFile "${name}.system" system else system;
+  systemOk =
+    !lib.isString system
+    ||
+      lib.throwIf (!lib.hasInfix "<" system)
+        "nix-sel4: system string for '${name}' contains no '<' (pass a Nix path such as ./${name}.system rather than a quoted file path)"
+        true;
 
-  xml = if lib.isString system then system else builtins.readFile system;
+  systemFile = if lib.isString system then writeText "${name}.system" system else system;
+
+  xml = builtins.unsafeDiscardStringContext (
+    if lib.isString system then system else builtins.readFile system
+  );
 
   declaredImages = (import ./xml.nix { inherit lib; }).imagePaths xml;
 
@@ -49,16 +63,46 @@ let
           (
             lib.throwIf (unused != [ ])
               "nix-sel4: no program_image in the system description refers to ${lib.concatStringsSep ", " unused} in pds"
+              true
           )
       );
 
+  checkPdDrv =
+    image: drv:
+    if !lib.isAttrs drv then
+      true
+    else
+      lib.throwIf (drv ? board && drv.board != board)
+        "nix-sel4: PD '${image}' was built for board '${toString drv.board}', expected '${board}'"
+        (
+          lib.throwIf (drv ? config && drv.config != config)
+            "nix-sel4: PD '${image}' was built for config '${toString drv.config}', expected '${config}'"
+            (
+              lib.throwIf (
+                drv ? programImage && drv.programImage != image
+              ) "nix-sel4: pds key '${image}' does not match PD programImage '${toString drv.programImage}'" true
+            )
+        );
+
+  pdsMetaOk = lib.all lib.id (lib.mapAttrsToList checkPdDrv pds);
+
   searchPath = runCommand "${name}-search-path" { } ''
-    mkdir -p $out
+    mkdir -p "$out"
     ${lib.concatStringsSep "\n" (
       lib.mapAttrsToList (image: drv: ''
         if [ -d ${lib.escapeShellArg (toString drv)} ]; then
+          if [ ! -f ${lib.escapeShellArg "${drv}/${image}"} ]; then
+            printf 'nix-sel4: pds entry for %s (%s) does not contain %s\n' \
+              ${lib.escapeShellArg image} ${lib.escapeShellArg (toString drv)} ${lib.escapeShellArg image} >&2
+            exit 1
+          fi
           ln -s -- ${lib.escapeShellArg "${drv}/${image}"} "$out"/${lib.escapeShellArg image}
         else
+          if [ ! -f ${lib.escapeShellArg (toString drv)} ]; then
+            printf 'nix-sel4: pds entry for %s (%s) is not an existing file\n' \
+              ${lib.escapeShellArg image} ${lib.escapeShellArg (toString drv)} >&2
+            exit 1
+          fi
           ln -s -- ${lib.escapeShellArg (toString drv)} "$out"/${lib.escapeShellArg image}
         fi
       '') pds
@@ -89,38 +133,53 @@ let
         };
       }
       ''
-        mkdir -p $out $report
+        mkdir -p "$out" "$report"
 
         ${sdk}/bin/microkit ${lib.escapeShellArg "${systemFile}"} \
-          --board ${board} \
-          --config ${config} \
-          --search-path ${searchPath} \
-          -o $out/loader.img \
-          -r $report/report.txt \
+          --board ${lib.escapeShellArg board} \
+          --config ${lib.escapeShellArg config} \
+          --search-path ${lib.escapeShellArg "${searchPath}"} \
+          -o "$out/loader.img" \
+          -r "$report/report.txt" \
           ${lib.escapeShellArgs extraFlags}
       '';
 
   qemuRunner =
     if boardInfo ? qemu then
+      let
+        qemuArgs =
+          boardInfo.qemu.mkArgs "${built}/loader.img"
+          ++ lib.optionals (lib.hasPrefix "smp-" config) [
+            "-smp"
+            "4"
+          ];
+      in
       writeShellApplication {
         name = "${name}-qemu";
         runtimeInputs = [ pkgs.${boardInfo.qemu.package} ];
+        meta.description = "Boot seL4 Microkit system '${name}' (${board}) under QEMU";
         text = ''
-          exec ${boardInfo.qemu.binary} ${lib.escapeShellArgs (boardInfo.qemu.mkArgs "${built}/loader.img")} "$@"
+          exec ${boardInfo.qemu.binary} ${lib.escapeShellArgs qemuArgs} "$@"
         '';
       }
     else
       throw "nix-sel4: QEMU cannot boot board '${board}'. Write .image to the real board";
 in
-lib.seq boardInfo (
-  lib.seq imagesOk {
-    image = built;
-    report = built.report;
-    qemu = qemuRunner;
-    inherit
-      boardInfo
-      sdk
-      searchPath
-      ;
-  }
+lib.seq nameOk (
+  lib.seq boardInfo (
+    lib.seq systemOk (
+      lib.seq imagesOk (
+        lib.seq pdsMetaOk {
+          image = built;
+          report = built.report;
+          qemu = qemuRunner;
+          inherit
+            boardInfo
+            sdk
+            searchPath
+            ;
+        }
+      )
+    )
+  )
 )
