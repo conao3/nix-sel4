@@ -18,4 +18,12 @@ jobs:
       - uses: cachix/install-nix-action@v32.1.1
       - run: git ls-files -z '*.nix' | xargs -0 nix fmt -- --check
       - run: nix flake check -L
-      - run: nix build --no-link .#packages.aarch64-linux.microkit-sdk.src
+
+  aarch64-sdk:
+    name: nix build aarch64 microkit-sdk
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.1
+      - run: nix build --no-link .#packages.aarch64-linux.microkit-sdk
