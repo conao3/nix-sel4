@@ -18,3 +18,4 @@ jobs:
       - uses: cachix/install-nix-action@v32.1.1
       - run: git ls-files -z '*.nix' | xargs -0 nix fmt -- --check
       - run: nix flake check -L
+      - run: nix build --no-link .#packages.aarch64-linux.microkit-sdk.src

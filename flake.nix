@@ -57,12 +57,15 @@
             touch "$out"
           '';
 
-      # Boots a system under QEMU and asserts that the expected lines appear on
-      # the console.
+      # Boots a system under QEMU, asserts that the expected lines appear on
+      # the console, and rejects fatal monitor or kernel diagnostics.
       bootCheck =
         pkgs: name: example: expected:
+        assert expected != [ ];
         pkgs.runCommand "${name}-boots" { } ''
           expected=(${nixpkgs.lib.escapeShellArgs expected})
+          last_expected="''${expected[''${#expected[@]}-1]}"
+          fatal_re='MON\|ERROR|Kernel panic|halting|Unhandled fault'
           : > console.log
           timeout --kill-after=2s 120 ${nixpkgs.lib.getExe example.qemu} < /dev/null > console.log 2>&1 &
           boot_pid=$!
@@ -72,18 +75,45 @@
           }
           trap stop_boot EXIT
 
-          console_ready() {
+          check_lines() {
+            local log=$1 line
+            [[ "$log" == *"$last_expected"* ]] || return 1
             for line in "''${expected[@]}"; do
-              grep -qF -- "$line" console.log || return 1
+              [[ "$log" == *"$line"* ]] || return 1
             done
           }
 
           # The guests keep running after printing the expected lines.
-          while kill -0 "$boot_pid" 2>/dev/null && ! console_ready; do
+          ready=0
+          while kill -0 "$boot_pid" 2>/dev/null; do
+            log=$(<console.log)
+            if [[ "$log" =~ $fatal_re ]]; then
+              break
+            fi
+            if check_lines "$log"; then
+              ready=1
+              break
+            fi
             sleep 0.2
           done
 
-          if ! console_ready; then
+          if [[ "$ready" -eq 0 ]] && check_lines "$(<console.log)"; then
+            ready=1
+          fi
+
+          # Allow post-init faults to flush before stopping QEMU.
+          if [[ "$ready" -eq 1 ]] && kill -0 "$boot_pid" 2>/dev/null; then
+            sleep 0.2
+          fi
+
+          if grep -qE "$fatal_re" console.log; then
+            echo "fatal diagnostic on the QEMU console:" >&2
+            grep -E "$fatal_re" console.log >&2
+            cat console.log >&2
+            exit 1
+          fi
+
+          if [[ "$ready" -eq 0 ]]; then
             for line in "''${expected[@]}"; do
               if ! grep -qF -- "$line" console.log; then
                 printf 'missing from the QEMU console: %s\n' "$line" >&2
@@ -95,7 +125,7 @@
 
           stop_boot
           trap - EXIT
-          cp console.log $out
+          cp console.log "$out"
         '';
     in
     {
@@ -132,6 +162,11 @@
         let
           pkgs = pkgsFor system;
           examples = examplesFor pkgs;
+          pingpongExpected = [
+            "server: waiting for a notification"
+            "client: writing into the shared region"
+            ''server: received "ping from the client"''
+          ];
         in
         {
           inherit (pkgs) microkit-sdk;
@@ -148,11 +183,23 @@
               '';
           system-description = import ./tests/system-description.nix { inherit pkgs; };
 
-          pingpong-boots = bootCheck pkgs "pingpong" examples.pingpong [
-            "server: waiting for a notification"
-            "client: writing into the shared region"
-            ''server: received "ping from the client"''
-          ];
+          hello-release =
+            (import ./examples/hello {
+              inherit pkgs;
+              config = "release";
+            }).image;
+
+          hello-boots-smp = bootCheck pkgs "hello" (import ./examples/hello {
+            inherit pkgs;
+            config = "smp-debug";
+          }) [ "hello, world from nix-sel4" ];
+
+          pingpong-boots = bootCheck pkgs "pingpong" examples.pingpong pingpongExpected;
+
+          pingpong-boots-qemu_virt_riscv64 = bootCheck pkgs "pingpong" (import ./examples/pingpong {
+            inherit pkgs;
+            board = "qemu_virt_riscv64";
+          }) pingpongExpected;
         }
         // nixpkgs.lib.listToAttrs (
           map (board: {

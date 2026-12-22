@@ -2,15 +2,22 @@
 
 let
   inherit (pkgs) lib;
-  inherit (pkgs.microkitTools) buildSystem mkSystemDescription;
+  inherit (pkgs.microkitTools) buildProtectionDomain buildSystem mkSystemDescription;
 
   image = "prog & \"quote\" 'tick' $literal.elf";
+  secondImage = "partner $2.elf";
+
   simple = {
+    memoryRegions.shared.size = 4096;
     protectionDomains = {
       a.programImage = "a.elf";
       b.programImage = "b.elf";
     };
   };
+
+  # Preserve sibling PDs and regions so each negative case mutates only the
+  # constraint under test.
+  withSimple = overrides: lib.recursiveUpdate simple overrides;
 
   mkBuild =
     system: pds:
@@ -33,11 +40,19 @@ let
       "a & b" = {
         programImage = image;
         priority = 254;
+        budget = 250;
+        period = 500;
+        passive = true;
+        stackSize = 8192;
+        cpu = 1;
+        domain = 0;
         maps = [
           {
             mr = "shared & <region>";
             vaddr = 0;
+            perms = "rx";
             cached = false;
+            setvarVaddr = "shared_vaddr";
           }
           {
             mr = "adjacent";
@@ -47,11 +62,13 @@ let
         irqs = [
           {
             irq = 10;
+            trigger = "edge";
             setvarId = "auto_irq";
           }
           {
             irq = 11;
             id = 61;
+            trigger = "level";
           }
         ];
       };
@@ -72,10 +89,15 @@ let
           {
             pd = "a & b";
             id = 0;
+            pp = true;
+            notify = false;
+            setvarId = "ch_to_b";
           }
           {
             pd = "b";
             id = 1;
+            notify = true;
+            setvarId = "ch_from_a";
           }
         ];
       }
@@ -88,58 +110,134 @@ let
     <system>
       <!-- <program_image path="ignored-comment.elf" /> -->
       <![CDATA[<program_image path="ignored-cdata.elf" />]]>
+      <program_<!-- split -->image path="ignored-split.elf" />
+      <program_image_extra path="ignored-prefix.elf" />
       <protection_domain name="demo">
         <program_image
-          path = 'prog &amp; &quot;quote&quot; &apos;tick&apos; $literal.elf'
+          path = 'prog &amp; &quot;quote&quot; &apos;tick&apos; &#36;literal.elf'
+        />
+      </protection_domain>
+      <protection_domain name="partner">
+        <program_image
+          extra="kept"
+          path="partner&#x20;&#0036;2.elf"
         />
       </protection_domain>
     </system>
   '';
 
+  pathFixture = ./fixture.system;
+
   file = pkgs.writeText "test-elf" "fixture";
+  dirPd = pkgs.runCommand "dir-pd" { } ''
+    mkdir -p "$out"
+    printf 'elf-fixture' > "$out/dir.elf"
+  '';
+
   pds = {
     ${image} = file;
+  };
+  manualPds = {
+    ${image} = file;
+    ${secondImage} = file;
   };
 
   succeeds = expression: (builtins.tryEval (builtins.deepSeq expression true)).success;
 
+  validSystems = {
+    baseline = simple;
+    # Exactly 62 IDs (0 to 61) in PD 'a': 61 IRQs plus 1 channel end.
+    maxIds62 = withSimple {
+      protectionDomains.a.irqs = builtins.genList (i: { irq = i + 100; }) 61;
+      channels = [
+        {
+          ends = [
+            "a"
+            "b"
+          ];
+        }
+      ];
+    };
+    equalBudgetAndPeriod = withSimple {
+      protectionDomains.a = {
+        budget = 1000;
+        period = 1000;
+        stackSize = 4096;
+      };
+    };
+    ampLiteralInImage = withSimple {
+      protectionDomains.a.programImage = "literal&#38;.elf";
+    };
+  };
+
   invalidSystems = {
-    missingImage.protectionDomains.a = { };
-    emptyImage.protectionDomains.a.programImage = "";
-    invalidPriority = simple // {
-      protectionDomains.a = {
-        programImage = "a.elf";
-        priority = 255;
+    missingImage = {
+      protectionDomains = {
+        a = { };
+        b.programImage = "b.elf";
       };
     };
-    negativePriority = simple // {
+    emptyImage = withSimple {
+      protectionDomains.a.programImage = "";
+    };
+    invalidPriority = withSimple {
+      protectionDomains.a.priority = 255;
+    };
+    negativePriority = withSimple {
+      protectionDomains.a.priority = -1;
+    };
+    zeroBudget = withSimple {
+      protectionDomains.a.budget = 0;
+    };
+    negativePeriod = withSimple {
+      protectionDomains.a.period = -10;
+    };
+    budgetExceedsPeriod = withSimple {
       protectionDomains.a = {
-        programImage = "a.elf";
-        priority = -1;
+        budget = 200;
+        period = 100;
       };
     };
-    zeroSize = simple // {
+    nonBoolPassive = withSimple {
+      protectionDomains.a.passive = "true";
+    };
+    negativeStackSize = withSimple {
+      protectionDomains.a.stackSize = -4096;
+    };
+    smallStackSize = withSimple {
+      protectionDomains.a.stackSize = 2048;
+    };
+    unalignedStackSize = withSimple {
+      protectionDomains.a.stackSize = 6144;
+    };
+    negativeCpu = withSimple {
+      protectionDomains.a.cpu = -1;
+    };
+    negativeDomain = withSimple {
+      protectionDomains.a.domain = -1;
+    };
+    zeroSize = withSimple {
       memoryRegions.a.size = 0;
     };
-    nonIntegerSize = simple // {
+    nonIntegerSize = withSimple {
       memoryRegions.a.size = "4096";
     };
-    invalidPageSize = simple // {
+    invalidPageSize = withSimple {
       memoryRegions.a = {
         size = 12288;
         pageSize = 12288;
       };
     };
-    nonMultipleSize = simple // {
+    nonMultipleSize = withSimple {
       memoryRegions.a.size = 4097;
     };
-    misalignedPhysical = simple // {
+    misalignedPhysical = withSimple {
       memoryRegions.a = {
         size = 4096;
         physAddr = 1;
       };
     };
-    physicalOverlap = simple // {
+    physicalOverlap = withSimple {
       memoryRegions = {
         a = {
           size = 8192;
@@ -151,61 +249,205 @@ let
         };
       };
     };
-    virtualOverlap = simple // {
+    virtualOverlap = withSimple {
       memoryRegions = {
         a.size = 8192;
         b.size = 4096;
       };
-      protectionDomains.a = {
-        programImage = "a.elf";
-        maps = [
-          {
-            mr = "a";
-            vaddr = 0;
-          }
-          {
-            mr = "b";
-            vaddr = 4096;
-          }
-        ];
-      };
+      protectionDomains.a.maps = [
+        {
+          mr = "a";
+          vaddr = 0;
+        }
+        {
+          mr = "b";
+          vaddr = 4096;
+        }
+      ];
     };
-    largePageMisalignment = simple // {
+    largePageMisalignment = withSimple {
       memoryRegions.a = {
         size = 2097152;
         pageSize = 2097152;
       };
-      protectionDomains.a = {
-        programImage = "a.elf";
-        maps = [
-          {
-            mr = "a";
-            vaddr = 4096;
-          }
-        ];
-      };
+      protectionDomains.a.maps = [
+        {
+          mr = "a";
+          vaddr = 4096;
+        }
+      ];
     };
-    undefinedMemory = simple // {
-      protectionDomains.a = {
-        programImage = "a.elf";
-        maps = [
-          {
-            mr = "missing";
-            vaddr = 4096;
-          }
-        ];
-      };
+    negativeVaddr = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = -4096;
+        }
+      ];
     };
-    addressOverflow = simple // {
+    vaddrOverflow = withSimple {
+      memoryRegions.big.size = 8192;
+      protectionDomains.a.maps = [
+        {
+          mr = "big";
+          vaddr = 9223372036854771712;
+        }
+      ];
+    };
+    undefinedMemory = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "missing";
+          vaddr = 4096;
+        }
+      ];
+    };
+    writeOnlyPerms = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = 4096;
+          perms = "w";
+        }
+      ];
+    };
+    duplicateCharPerms = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = 4096;
+          perms = "rr";
+        }
+      ];
+    };
+    invalidCharPerms = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = 4096;
+          perms = "rwz";
+        }
+      ];
+    };
+    emptyPerms = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = 4096;
+          perms = "";
+        }
+      ];
+    };
+    nonBoolCached = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = 4096;
+          cached = "false";
+        }
+      ];
+    };
+    invalidSetvarVaddr = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = 4096;
+          setvarVaddr = "1bad";
+        }
+      ];
+    };
+    addressOverflow = withSimple {
       memoryRegions.a = {
         size = 4096;
         physAddr = 9223372036854771712;
       };
     };
-    oneEnd = simple // {
+    emptyChannelObject = withSimple {
+      channels = [ { } ];
+    };
+    nonListChannelEnds = withSimple {
+      channels = [ { ends = "a"; } ];
+    };
+    oneEnd = withSimple {
       channels = [ { ends = [ "a" ]; } ];
     };
-    namelessEnd = simple // {
+    threeEnds = withSimple {
+      channels = [
+        {
+          ends = [
+            "a"
+            "b"
+            "a"
+          ];
+        }
+      ];
+    };
+    selfChannel = withSimple {
+      channels = [
+        {
+          ends = [
+            "a"
+            "a"
+          ];
+        }
+      ];
+    };
+    bidirectionalPp = withSimple {
+      channels = [
+        {
+          ends = [
+            {
+              pd = "a";
+              pp = true;
+            }
+            {
+              pd = "b";
+              pp = true;
+            }
+          ];
+        }
+      ];
+    };
+    nonBoolPp = withSimple {
+      channels = [
+        {
+          ends = [
+            {
+              pd = "a";
+              pp = "true";
+            }
+            "b"
+          ];
+        }
+      ];
+    };
+    nonBoolNotify = withSimple {
+      channels = [
+        {
+          ends = [
+            {
+              pd = "a";
+              notify = 1;
+            }
+            "b"
+          ];
+        }
+      ];
+    };
+    invalidChannelSetvarId = withSimple {
+      channels = [
+        {
+          ends = [
+            {
+              pd = "a";
+              setvarId = "bad-name";
+            }
+            "b"
+          ];
+        }
+      ];
+    };
+    namelessEnd = withSimple {
       channels = [
         {
           ends = [
@@ -215,7 +457,7 @@ let
         }
       ];
     };
-    undefinedPd = simple // {
+    undefinedPd = withSimple {
       channels = [
         {
           ends = [
@@ -225,24 +467,44 @@ let
         }
       ];
     };
-    invalidIrqNumber = simple // {
-      protectionDomains.a = {
-        programImage = "a.elf";
-        irqs = [ { irq = -1; } ];
-      };
+    invalidIrqNumber = withSimple {
+      protectionDomains.a.irqs = [ { irq = -1; } ];
     };
-    invalidIrqId = simple // {
-      protectionDomains.a = {
-        programImage = "a.elf";
-        irqs = [
-          {
-            irq = 1;
-            id = 62;
-          }
-        ];
-      };
+    invalidIrqTrigger = withSimple {
+      protectionDomains.a.irqs = [
+        {
+          irq = 10;
+          trigger = "rising";
+        }
+      ];
     };
-    invalidChannelId = simple // {
+    invalidIrqSetvarId = withSimple {
+      protectionDomains.a.irqs = [
+        {
+          irq = 10;
+          setvarId = "0bad";
+        }
+      ];
+    };
+    duplicateHardwareIrqSamePd = withSimple {
+      protectionDomains.a.irqs = [
+        { irq = 40; }
+        { irq = 40; }
+      ];
+    };
+    duplicateHardwareIrqAcrossPds = withSimple {
+      protectionDomains.a.irqs = [ { irq = 40; } ];
+      protectionDomains.b.irqs = [ { irq = 40; } ];
+    };
+    invalidIrqId = withSimple {
+      protectionDomains.a.irqs = [
+        {
+          irq = 1;
+          id = 62;
+        }
+      ];
+    };
+    invalidChannelId = withSimple {
       channels = [
         {
           ends = [
@@ -255,18 +517,13 @@ let
         }
       ];
     };
-    duplicateId = simple // {
-      protectionDomains = simple.protectionDomains // {
-        a = {
-          programImage = "a.elf";
-          irqs = [
-            {
-              irq = 1;
-              id = 3;
-            }
-          ];
-        };
-      };
+    duplicateId = withSimple {
+      protectionDomains.a.irqs = [
+        {
+          irq = 1;
+          id = 3;
+        }
+      ];
       channels = [
         {
           ends = [
@@ -279,12 +536,28 @@ let
         }
       ];
     };
-    exhaustedIds = simple // {
-      protectionDomains.a = {
-        programImage = "a.elf";
-        irqs = builtins.genList (irq: { inherit irq; }) 63;
-      };
+    exhaustedIds = withSimple {
+      protectionDomains.a.irqs = builtins.genList (irq: { inherit irq; }) 63;
     };
+  };
+
+  samplePd =
+    args:
+    buildProtectionDomain (
+      {
+        name = "sample";
+        board = "qemu_virt_aarch64";
+        src = ../examples/hello/src;
+      }
+      // args
+    );
+
+  singleXml = ''<system><protection_domain name="a"><program_image path="sample.elf" /></protection_domain></system>'';
+
+  customSdk = builtins.derivation {
+    name = "custom-sdk";
+    system = pkgs.stdenv.hostPlatform.system;
+    builder = "/bin/sh";
   };
 
   badBuilds = {
@@ -297,6 +570,117 @@ let
           { "../test.elf" = file; }
         ).searchPath.drvPath
       );
+    encodedSlash =
+      !(succeeds
+        (mkBuild
+          ''<system><protection_domain name="a"><program_image path="..&#x2f;test.elf" /></protection_domain></system>''
+          { "../test.elf" = file; }
+        ).searchPath.drvPath
+      );
+    nullCharRefDec =
+      !(succeeds
+        (mkBuild
+          ''<system><protection_domain name="a"><program_image path="bad&#0;.elf" /></protection_domain></system>''
+          { }
+        ).searchPath.drvPath
+      );
+    nullCharRefHex =
+      !(succeeds
+        (mkBuild
+          ''<system><protection_domain name="a"><program_image path="bad&#x0;.elf" /></protection_domain></system>''
+          { }
+        ).searchPath.drvPath
+      );
+    outOfRangeCharRef =
+      !(succeeds
+        (mkBuild
+          ''<system><protection_domain name="a"><program_image path="bad&#x100;.elf" /></protection_domain></system>''
+          { }
+        ).searchPath.drvPath
+      );
+    unknownXmlEntity =
+      !(succeeds
+        (mkBuild
+          ''<system><protection_domain name="a"><program_image path="bad&unknown;.elf" /></protection_domain></system>''
+          { }
+        ).searchPath.drvPath
+      );
+    systemUnknownBoard =
+      !(succeeds
+        (buildSystem {
+          name = "test";
+          board = "unknown_board";
+          system = singleXml;
+          pds."sample.elf" = file;
+        }).image.drvPath
+      );
+    systemInvalidConfig =
+      !(succeeds
+        (buildSystem {
+          name = "test";
+          board = "ariane";
+          config = "smp-debug";
+          system = singleXml;
+          pds."sample.elf" = file;
+        }).image.drvPath
+      );
+    systemInvalidName =
+      !(succeeds
+        (buildSystem {
+          name = "../bad";
+          board = "qemu_virt_aarch64";
+          system = singleXml;
+          pds."sample.elf" = file;
+        }).image.drvPath
+      );
+    systemQuotedPathString =
+      !(succeeds
+        (buildSystem {
+          name = "test";
+          board = "qemu_virt_aarch64";
+          system = "./hello.system";
+          pds."sample.elf" = file;
+        }).image.drvPath
+      );
+    mismatchedPdBoard =
+      !(succeeds
+        (mkBuild singleXml {
+          "sample.elf" = samplePd { board = "qemu_virt_riscv64"; };
+        }).image.drvPath
+      );
+    mismatchedPdConfig =
+      !(succeeds
+        (mkBuild singleXml {
+          "sample.elf" = samplePd { config = "release"; };
+        }).image.drvPath
+      );
+    mismatchedPdProgramImage =
+      !(succeeds
+        (mkBuild singleXml {
+          "sample.elf" = samplePd { name = "other"; };
+        }).image.drvPath
+      );
+    pdUnknownBoard = !(succeeds (samplePd { board = "unknown_board"; }).drvPath);
+    pdInvalidConfig =
+      !(succeeds
+        (samplePd {
+          board = "ariane";
+          config = "smp-debug";
+        }).drvPath
+      );
+    pdUnsupportedArchX86 = !(succeeds (samplePd { board = "x86_64_generic"; }).drvPath);
+    pdInvalidNameSlash = !(succeeds (samplePd { name = "bad/name"; }).drvPath);
+    pdInvalidNameDash = !(succeeds (samplePd { name = "-bad"; }).drvPath);
+    pdEmptySources = !(succeeds (samplePd { sources = [ ]; }).drvPath);
+    pdParentTraversalSources = !(succeeds (samplePd { sources = [ "../hello.c" ]; }).drvPath);
+    pdDotSegmentSources = !(succeeds (samplePd { sources = [ "./hello.c" ]; }).drvPath);
+    pdAbsoluteSources = !(succeeds (samplePd { sources = [ "/etc/passwd" ]; }).drvPath);
+    pdCustomSdkDefaultVersion = (samplePd { sdk = customSdk; }).version == "0";
+    stringContextXml =
+      succeeds
+        (mkBuild ("<!-- ${pkgs.microkit-sdk} -->" + singleXml) {
+          "sample.elf" = samplePd { };
+        }).image.drvPath;
   };
 
   rendering = {
@@ -305,20 +689,25 @@ let
       && lib.hasInfix ''mr="shared &amp; &lt;region&gt;"'' generated;
     escapedPath = lib.hasInfix ''path="prog &amp; &quot;quote&quot; &apos;tick&apos; $literal.elf"'' generated;
     explicitNonBooleanZero = lib.hasInfix ''priority="0"'' generated;
-    falseAttribute = lib.hasInfix ''cached="false"'' generated;
-    irqA = lib.hasInfix ''irq="10" id="1" setvar_id="auto_irq"'' generated;
-    irqUpperBound = lib.hasInfix ''irq="11" id="61"'' generated;
+    schedulingAndDomain = lib.hasInfix ''budget="250" period="500" passive="true" stack_size="0x2000" cpu="1" domain="0"'' generated;
+    falseAttribute = lib.hasInfix ''perms="rx" cached="false" setvar_vaddr="shared_vaddr"'' generated;
+    irqA = lib.hasInfix ''irq="10" id="1" trigger="edge" setvar_id="auto_irq"'' generated;
+    irqUpperBound = lib.hasInfix ''irq="11" id="61" trigger="level"'' generated;
     channelA = lib.hasInfix ''pd="a &amp; b" id="2"'' generated;
     channelB = lib.hasInfix ''pd="b" id="0"'' generated;
+    channelExplicitAttrs = lib.hasInfix ''pd="a &amp; b" id="0" pp="true" notify="false" setvar_id="ch_to_b"'' generated;
   };
 
   failures =
-    lib.attrNames (lib.filterAttrs (_: args: succeeds (mkSystemDescription args)) invalidSystems)
+    lib.attrNames (lib.filterAttrs (_: args: !(succeeds (mkSystemDescription args))) validSystems)
+    ++ lib.attrNames (lib.filterAttrs (_: args: succeeds (mkSystemDescription args)) invalidSystems)
     ++ lib.attrNames (lib.filterAttrs (_: passed: !passed) (rendering // badBuilds));
 
   generatedSearchPath = (mkBuild generated pds).searchPath;
-  manualSearchPath = (mkBuild manual pds).searchPath;
+  manualSearchPath = (mkBuild manual manualPds).searchPath;
+  pathSearchPath = (mkBuild pathFixture { "dir.elf" = dirPd; }).searchPath;
 in
+assert builtins.isPath pathFixture;
 assert lib.assertMsg (
   failures == [ ]
 ) "Failed system-description tests: ${lib.concatStringsSep ", " failures}";
@@ -326,5 +715,7 @@ pkgs.runCommand "nix-sel4-system-description-check" { } ''
   for path in "${generatedSearchPath}" "${manualSearchPath}"; do
     test "$(readlink "$path"/${lib.escapeShellArg image})" = "${file}"
   done
+  test "$(readlink "${manualSearchPath}"/${lib.escapeShellArg secondImage})" = "${file}"
+  test "$(readlink "${pathSearchPath}/dir.elf")" = "${dirPd}/dir.elf"
   touch "$out"
 ''
