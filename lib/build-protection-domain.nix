@@ -1,8 +1,8 @@
 {
-  boards,
   lib,
   microkit-sdk,
   pkgsCross,
+  resolveBoard,
 }:
 
 {
@@ -23,20 +23,16 @@
 }:
 
 let
-  boardInfo =
-    boards.${board}
-      or (throw "nix-sel4: unknown board '${board}'. Choose one of the ${toString (lib.length (lib.attrNames boards))} boards in boards.nix");
+  boardInfo = resolveBoard board config;
 
-  _ =
-    lib.throwIf (!lib.elem config boardInfo.configs)
-      "nix-sel4: board '${board}' has no config '${config}' (available: ${lib.concatStringsSep ", " boardInfo.configs})";
+  toolchains = {
+    aarch64 = pkgsCross.aarch64-embedded;
+    riscv64 = pkgsCross.riscv64-embedded;
+  };
 
   crossPkgs =
-    {
-      aarch64 = pkgsCross.aarch64-embedded;
-      riscv64 = pkgsCross.riscv64-embedded;
-    }
-    .${boardInfo.arch} or (throw "nix-sel4: no supported cross toolchain for arch '${boardInfo.arch}'");
+    toolchains.${boardInfo.arch}
+      or (throw "nix-sel4: no supported cross toolchain for arch '${boardInfo.arch}' (supported: ${lib.concatStringsSep ", " (lib.attrNames toolchains)})");
 
   archCFlags =
     {
@@ -76,7 +72,7 @@ let
   ]
   ++ extraLibs;
 in
-lib.seq _ (
+lib.seq boardInfo (
   crossPkgs.stdenv.mkDerivation {
     pname = name;
     inherit (sdk) version;

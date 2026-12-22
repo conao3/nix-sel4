@@ -2,8 +2,10 @@
 #
 # arch    : seL4 architecture, taken from CONFIG_SEL4_ARCH in the SDK headers.
 # configs : build configurations the SDK ships for this board.
-# qemu    : present when the board can be booted under QEMU. `mkArgs` receives
-#           the path of the system image and returns the full argument list.
+# qemu    : present when the board can be booted under QEMU. `package` names
+#           the nixpkgs attribute, `binary` the emulator executable, and
+#           `mkArgs` receives the path of the system image and returns the
+#           full argument list.
 let
   # Both AArch64 QEMU boards boot the same way: QEMU provides EL2 and the
   # Microkit loader drops to EL1 when the kernel was built for it.
@@ -154,6 +156,11 @@ in
   };
 
   rpi4b_8gb = {
+    arch = "aarch64";
+    configs = allConfigs;
+  };
+
+  rpi5b_2gb = {
     arch = "aarch64";
     configs = allConfigs;
   };

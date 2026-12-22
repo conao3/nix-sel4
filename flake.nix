@@ -23,9 +23,39 @@
         pingpong = import ./examples/pingpong { inherit pkgs; };
       };
 
-      qemuBoards = nixpkgs.lib.attrNames (
-        nixpkgs.lib.filterAttrs (_: b: b ? qemu) (import ./lib/boards.nix)
-      );
+      boardsSyncCheck =
+        pkgs:
+        let
+          expected = nixpkgs.lib.concatStringsSep "\n" (
+            nixpkgs.lib.sort nixpkgs.lib.lessThan (
+              nixpkgs.lib.concatLists (
+                nixpkgs.lib.mapAttrsToList (
+                  board: info: map (cfg: "${board} ${cfg} ${info.arch}") info.configs
+                ) pkgs.microkitTools.boards
+              )
+            )
+          );
+        in
+        pkgs.runCommand "microkit-boards-sync"
+          {
+            expected = "${expected}\n";
+            passAsFile = [ "expected" ];
+          }
+          ''
+            for dir in ${pkgs.microkit-sdk}/board/*/*; do
+              [ -d "$dir" ] || continue
+              board=$(basename "$(dirname "$dir")")
+              cfg=$(basename "$dir")
+              arch=$(awk '$1 == "#define" && $2 == "CONFIG_SEL4_ARCH" { print $3 }' "$dir/include/kernel/gen_config.h")
+              printf '%s %s %s\n' "$board" "$cfg" "$arch"
+            done | LC_ALL=C sort > actual
+
+            if ! diff -u "$expectedPath" actual; then
+              echo "nix-sel4: lib/boards.nix is out of sync with microkit-sdk ${pkgs.microkit-sdk.version}" >&2
+              exit 1
+            fi
+            touch "$out"
+          '';
 
       # Boots a system under QEMU and asserts that the expected lines appear on
       # the console.
@@ -34,7 +64,7 @@
         pkgs.runCommand "${name}-boots" { } ''
           expected=(${nixpkgs.lib.escapeShellArgs expected})
           : > console.log
-          timeout --kill-after=2s 120 ${example.qemu}/bin/${name}-qemu < /dev/null > console.log 2>&1 &
+          timeout --kill-after=2s 120 ${nixpkgs.lib.getExe example.qemu} < /dev/null > console.log 2>&1 &
           boot_pid=$!
           stop_boot() {
             kill "$boot_pid" 2>/dev/null || true
@@ -106,6 +136,7 @@
         {
           inherit (pkgs) microkit-sdk;
 
+          boards-sync = boardsSyncCheck pkgs;
           system-description = import ./tests/system-description.nix { inherit pkgs; };
 
           pingpong-boots = bootCheck pkgs "pingpong" examples.pingpong [
@@ -120,7 +151,7 @@
             value = bootCheck pkgs "hello" (import ./examples/hello { inherit pkgs board; }) [
               "hello, world from nix-sel4"
             ];
-          }) qemuBoards
+          }) (nixpkgs.lib.attrNames pkgs.microkitTools.qemuBoards)
         )
       );
 

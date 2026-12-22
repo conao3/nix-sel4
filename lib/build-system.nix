@@ -1,8 +1,8 @@
 {
-  boards,
   lib,
   microkit-sdk,
-  qemu,
+  pkgs,
+  resolveBoard,
   runCommand,
   writeShellApplication,
 }:
@@ -21,13 +21,7 @@
 }:
 
 let
-  boardInfo =
-    boards.${board}
-      or (throw "nix-sel4: unknown board '${board}'. Choose one of the ${toString (lib.length (lib.attrNames boards))} boards in boards.nix");
-
-  configOk =
-    lib.throwIf (!lib.elem config boardInfo.configs)
-      "nix-sel4: board '${board}' has no config '${config}' (available: ${lib.concatStringsSep ", " boardInfo.configs})";
+  boardInfo = resolveBoard board config;
 
   systemFile = if lib.isString system then builtins.toFile "${name}.system" system else system;
 
@@ -110,7 +104,7 @@ let
     if boardInfo ? qemu then
       writeShellApplication {
         name = "${name}-qemu";
-        runtimeInputs = [ qemu ];
+        runtimeInputs = [ pkgs.${boardInfo.qemu.package} ];
         text = ''
           exec ${boardInfo.qemu.binary} ${lib.escapeShellArgs (boardInfo.qemu.mkArgs "${built}/loader.img")} "$@"
         '';
@@ -118,7 +112,7 @@ let
     else
       throw "nix-sel4: QEMU cannot boot board '${board}'. Write .image to the real board";
 in
-lib.seq configOk (
+lib.seq boardInfo (
   lib.seq imagesOk {
     image = built;
     report = built.report;
