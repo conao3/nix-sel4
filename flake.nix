@@ -137,6 +137,15 @@
           inherit (pkgs) microkit-sdk;
 
           boards-sync = boardsSyncCheck pkgs;
+          shellcheck-update =
+            pkgs.runCommand "shellcheck-update"
+              {
+                nativeBuildInputs = [ pkgs.shellcheck ];
+              }
+              ''
+                shellcheck ${./pkgs/update.sh}
+                touch "$out"
+              '';
           system-description = import ./tests/system-description.nix { inherit pkgs; };
 
           pingpong-boots = bootCheck pkgs "pingpong" examples.pingpong [
