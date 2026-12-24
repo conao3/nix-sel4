@@ -6,17 +6,29 @@
 let
   boards = import ./boards.nix;
 
+  supportedArchs = [
+    "aarch64"
+    "riscv64"
+  ];
+
+  # A custom SDK derivation can describe the boards it adds in
+  # `passthru.boards`, using the schema of boards.nix.
   resolveBoard =
-    board: config:
+    sdk: board: config:
     lib.throwIf (!lib.isString board) "nix-sel4: board must be a string" (
       let
+        knownBoards = boards // (sdk.boards or { });
         boardInfo =
-          boards.${board}
-            or (throw "nix-sel4: unknown board '${board}' (available: ${lib.concatStringsSep ", " (lib.attrNames boards)})");
+          knownBoards.${board}
+            or (throw "nix-sel4: unknown board '${board}' (available: ${lib.concatStringsSep ", " (lib.attrNames knownBoards)})");
       in
-      lib.throwIf (!lib.isString config || !lib.elem config boardInfo.configs)
-        "nix-sel4: board '${board}' has no config '${toString config}' (available: ${lib.concatStringsSep ", " boardInfo.configs})"
-        boardInfo
+      lib.throwIf (!lib.elem boardInfo.arch supportedArchs)
+        "nix-sel4: board '${board}' has unsupported arch '${boardInfo.arch}' (supported: ${lib.concatStringsSep ", " supportedArchs})"
+        (
+          lib.throwIf (!lib.isString config || !lib.elem config boardInfo.configs)
+            "nix-sel4: board '${board}' has no config '${toString config}' (available: ${lib.concatStringsSep ", " boardInfo.configs})"
+            boardInfo
+        )
     );
 in
 {

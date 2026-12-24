@@ -53,6 +53,7 @@ microkitTools.buildSystem {
             vaddr = sharedVaddr;
             perms = "rw";
             setvarVaddr = "shared_vaddr";
+            setvarSize = "shared_size";
           }
         ];
       };
@@ -74,8 +75,8 @@ microkitTools.buildSystem {
     ];
   };
 
-  pds = {
-    ${client.programImage} = client;
-    ${server.programImage} = server;
-  };
+  pds = [
+    client
+    server
+  ];
 }

@@ -15,7 +15,8 @@
   # Path to a .system file, or the XML text itself (as produced by
   # mkSystemDescription).
   system,
-  # program_image file name -> derivation providing it.
+  # program_image file name -> derivation providing it, or a list of
+  # buildProtectionDomain results, which are keyed by their programImage.
   pds ? { },
   sdk ? microkit-sdk,
   extraFlags ? [ ],
@@ -26,7 +27,7 @@ let
     !lib.isString name || builtins.match "^[A-Za-z0-9][A-Za-z0-9._+-]*$" name == null
   ) "nix-sel4: system name '${toString name}' must match ^[A-Za-z0-9][A-Za-z0-9._+-]*$" true;
 
-  boardInfo = resolveBoard board config;
+  boardInfo = resolveBoard sdk board config;
 
   systemOk =
     !lib.isString system
@@ -43,7 +44,24 @@ let
 
   declaredImages = (import ./xml.nix { inherit lib; }).imagePaths xml;
 
-  providedImages = lib.attrNames pds;
+  imageOf =
+    drv:
+    lib.throwIf (!lib.isAttrs drv || !lib.isString (drv.programImage or null))
+      "nix-sel4: each element of the pds list for '${name}' must be a derivation with a programImage string (use an attribute set to name other files)"
+      drv.programImage;
+
+  pdsByImage =
+    if lib.isList pds then
+      lib.mapAttrs (
+        image: drvs:
+        lib.throwIf (lib.length drvs != 1)
+          "nix-sel4: the pds list for '${name}' has more than one PD with programImage '${image}'"
+          (lib.head drvs)
+      ) (builtins.groupBy imageOf pds)
+    else
+      lib.throwIf (!lib.isAttrs pds) "nix-sel4: pds for '${name}' must be a list or an attribute set" pds;
+
+  providedImages = lib.attrNames pdsByImage;
 
   # pds supplies individual files, not directory trees. Enforce that before
   # creating symlinks and keep each file name as one shell argument.
@@ -84,7 +102,7 @@ let
             )
         );
 
-  pdsMetaOk = lib.all lib.id (lib.mapAttrsToList checkPdDrv pds);
+  pdsMetaOk = lib.all lib.id (lib.mapAttrsToList checkPdDrv pdsByImage);
 
   searchPath = runCommand "${name}-search-path" { } ''
     mkdir -p "$out"
@@ -105,7 +123,7 @@ let
           fi
           ln -s -- ${lib.escapeShellArg (toString drv)} "$out"/${lib.escapeShellArg image}
         fi
-      '') pds
+      '') pdsByImage
     )}
   '';
 
@@ -129,7 +147,7 @@ let
 
         meta = {
           description = "seL4 Microkit system image '${name}' for ${board}";
-          platforms = lib.platforms.linux;
+          platforms = lib.platforms.linux ++ lib.platforms.darwin;
         };
       }
       ''
@@ -145,40 +163,39 @@ let
       '';
 
   qemuRunner =
-    if boardInfo ? qemu then
-      let
-        qemuArgs =
-          boardInfo.qemu.mkArgs "${built}/loader.img"
-          ++ lib.optionals (lib.hasPrefix "smp-" config) [
-            "-smp"
-            "4"
-          ];
-      in
-      writeShellApplication {
-        name = "${name}-qemu";
-        runtimeInputs = [ pkgs.${boardInfo.qemu.package} ];
-        meta.description = "Boot seL4 Microkit system '${name}' (${board}) under QEMU";
-        text = ''
-          exec ${boardInfo.qemu.binary} ${lib.escapeShellArgs qemuArgs} "$@"
-        '';
-      }
-    else
-      throw "nix-sel4: QEMU cannot boot board '${board}'. Write .image to the real board";
+    let
+      qemuArgs =
+        boardInfo.qemu.mkArgs "${built}/loader.img"
+        ++ lib.optionals (lib.hasPrefix "smp-" config) [
+          "-smp"
+          "4"
+        ];
+    in
+    writeShellApplication {
+      name = "${name}-qemu";
+      runtimeInputs = [ pkgs.${boardInfo.qemu.package} ];
+      meta.description = "Boot seL4 Microkit system '${name}' (${board}) under QEMU";
+      text = ''
+        exec ${boardInfo.qemu.binary} ${lib.escapeShellArgs qemuArgs} "$@"
+      '';
+    };
 in
 lib.seq nameOk (
   lib.seq boardInfo (
     lib.seq systemOk (
       lib.seq imagesOk (
-        lib.seq pdsMetaOk {
-          image = built;
-          report = built.report;
-          qemu = qemuRunner;
-          inherit
-            boardInfo
-            sdk
-            searchPath
-            ;
-        }
+        lib.seq pdsMetaOk (
+          {
+            image = built;
+            report = built.report;
+            inherit
+              boardInfo
+              sdk
+              searchPath
+              ;
+          }
+          // lib.optionalAttrs (boardInfo ? qemu) { qemu = qemuRunner; }
+        )
       )
     )
   )

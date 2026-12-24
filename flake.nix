@@ -9,6 +9,7 @@
       supportedSystems = [
         "x86_64-linux"
         "aarch64-linux"
+        "aarch64-darwin"
       ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       pkgsFor =
@@ -56,6 +57,14 @@
             fi
             touch "$out"
           '';
+
+      # The template's own outputs, built against this checkout.
+      templateFor =
+        system:
+        ((import ./templates/default/flake.nix).outputs {
+          inherit nixpkgs;
+          nix-sel4 = self;
+        }).packages.${system};
 
       # Boots a system under QEMU, asserts that the expected lines appear on
       # the console, and rejects fatal monitor or kernel diagnostics.
@@ -157,6 +166,28 @@
         }
       );
 
+      apps = forAllSystems (
+        system:
+        let
+          examples = examplesFor (pkgsFor system);
+          mkApp = drv: {
+            type = "app";
+            program = nixpkgs.lib.getExe drv;
+            meta.description = drv.meta.description;
+          };
+        in
+        rec {
+          default = hello-qemu;
+          hello-qemu = mkApp examples.hello.qemu;
+          pingpong-qemu = mkApp examples.pingpong.qemu;
+        }
+      );
+
+      templates.default = {
+        path = ./templates/default;
+        description = "An seL4 Microkit system with one protection domain and a QEMU runner";
+      };
+
       checks = forAllSystems (
         system:
         let
@@ -193,6 +224,10 @@
             inherit pkgs;
             config = "smp-debug";
           }) [ "hello, world from nix-sel4" ];
+
+          template-boots = bootCheck pkgs "template" { qemu = (templateFor system).default; } [
+            "hello, world"
+          ];
 
           pingpong-boots = bootCheck pkgs "pingpong" examples.pingpong pingpongExpected;
 

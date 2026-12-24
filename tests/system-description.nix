@@ -45,6 +45,8 @@ let
         passive = true;
         stackSize = 8192;
         cpu = 1;
+        smc = true;
+        fpu = false;
         domain = 0;
         maps = [
           {
@@ -53,6 +55,7 @@ let
             perms = "rx";
             cached = false;
             setvarVaddr = "shared_vaddr";
+            setvarSize = "shared_size";
           }
           {
             mr = "adjacent";
@@ -89,13 +92,14 @@ let
           {
             pd = "a & b";
             id = 0;
-            pp = true;
+            pp = false;
             notify = false;
             setvarId = "ch_to_b";
           }
           {
             pd = "b";
             id = 1;
+            pp = true;
             notify = true;
             setvarId = "ch_from_a";
           }
@@ -146,6 +150,12 @@ let
 
   validSystems = {
     baseline = simple;
+    maxPds = manyPds 63;
+    callToHigherPriority = withCall {
+      a = 9;
+      b = 10;
+    };
+    callFromDefaultPriority = withCall { b = 1; };
     # Exactly 62 IDs (0 to 61) in PD 'a': 61 IRQs plus 1 channel end.
     maxIds62 = withSimple {
       protectionDomains.a.irqs = builtins.genList (i: { irq = i + 100; }) 61;
@@ -170,7 +180,104 @@ let
     };
   };
 
+  manyPds = count: {
+    protectionDomains = lib.listToAttrs (
+      builtins.genList (i: lib.nameValuePair "pd${toString i}" { programImage = "pd.elf"; }) count
+    );
+  };
+
+  # PD 'a' calls a protected procedure of PD 'b'.
+  withCall =
+    priorities:
+    withSimple {
+      protectionDomains = lib.mapAttrs (_: priority: { inherit priority; }) priorities;
+      channels = [
+        {
+          ends = [
+            {
+              pd = "a";
+              pp = true;
+            }
+            "b"
+          ];
+        }
+      ];
+    };
+
   invalidSystems = {
+    noPds.protectionDomains = { };
+    tooManyPds = manyPds 64;
+    callToEqualPriority = withCall {
+      a = 10;
+      b = 10;
+    };
+    callToLowerPriority = withCall {
+      a = 10;
+      b = 9;
+    };
+    callToDefaultPriority = withCall { a = 0; };
+    unknownMemoryRegionAttr = withSimple {
+      memoryRegions.shared.phys_addr = 4096;
+    };
+    unknownPdAttr = withSimple {
+      protectionDomains.a.stack_size = 8192;
+    };
+    unknownMapAttr = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = 4096;
+          setvar_vaddr = "shared_vaddr";
+        }
+      ];
+    };
+    unknownIrqAttr = withSimple {
+      protectionDomains.a.irqs = [
+        {
+          irq = 1;
+          setvar_id = "irq_id";
+        }
+      ];
+    };
+    unknownChannelAttr = withSimple {
+      channels = [
+        {
+          ends = [
+            "a"
+            "b"
+          ];
+          pp = true;
+        }
+      ];
+    };
+    unknownChannelEndAttr = withSimple {
+      channels = [
+        {
+          ends = [
+            {
+              pd = "a";
+              setvar_id = "ch";
+            }
+            "b"
+          ];
+        }
+      ];
+    };
+    nonBoolSmc = withSimple {
+      protectionDomains.a.smc = "true";
+    };
+    nonBoolFpu = withSimple {
+      protectionDomains.a.fpu = 1;
+    };
+    invalidSetvarSize = withSimple {
+      protectionDomains.a.maps = [
+        {
+          mr = "shared";
+          vaddr = 4096;
+          setvarSize = "1bad";
+        }
+      ];
+    };
     missingImage = {
       protectionDomains = {
         a = { };
@@ -560,6 +667,90 @@ let
     builder = "/bin/sh";
   };
 
+  boardSdk = pkgs.runCommand "board-sdk" {
+    passthru.boards = {
+      my_board = {
+        arch = "aarch64";
+        configs = [ "debug" ];
+      };
+      my_x86_board = {
+        arch = "x86_64";
+        configs = [ "debug" ];
+      };
+    };
+  } "mkdir $out";
+
+  sampleSystem =
+    args:
+    buildSystem (
+      {
+        name = "test";
+        board = "qemu_virt_aarch64";
+        system = singleXml;
+        pds."sample.elf" = file;
+      }
+      // args
+    );
+
+  cflagsOf = args: (samplePd args).buildPhase;
+
+  builds = {
+    qemuBoardHasRunner = sampleSystem { } ? qemu;
+    otherBoardOmitsRunner = !(sampleSystem { board = "zcu102"; } ? qemu);
+    otherBoardTraversal = succeeds (
+      lib.mapAttrs (_: value: value.drvPath or null) (sampleSystem {
+        board = "zcu102";
+      })
+    );
+    systemUnsupportedArchX86 = !(succeeds (sampleSystem { board = "x86_64_generic"; }).image.drvPath);
+    pdsList =
+      (sampleSystem { pds = [ (samplePd { }) ]; }).image.drvPath
+      == (sampleSystem { pds."sample.elf" = samplePd { }; }).image.drvPath;
+    pdsListDuplicate =
+      !(succeeds
+        (sampleSystem {
+          pds = [
+            (samplePd { })
+            (samplePd { })
+          ];
+        }).image.drvPath
+      );
+    pdsListWithoutImage = !(succeeds (sampleSystem { pds = [ file ]; }).image.drvPath);
+    pdsNeitherListNorSet = !(succeeds (sampleSystem { pds = "sample.elf"; }).image.drvPath);
+    sdkBoard =
+      succeeds
+        (sampleSystem {
+          board = "my_board";
+          sdk = boardSdk;
+          pds = [
+            (samplePd {
+              board = "my_board";
+              sdk = boardSdk;
+            })
+          ];
+        }).image.drvPath;
+    sdkBoardNeedsSdk = !(succeeds (sampleSystem { board = "my_board"; }).image.drvPath);
+    sdkBoardUnsupportedArch =
+      !(succeeds
+        (sampleSystem {
+          board = "my_x86_board";
+          sdk = boardSdk;
+        }).image.drvPath
+      );
+    defaultFlags = lib.hasInfix "-O3" (cflagsOf { }) && lib.hasInfix "-Werror" (cflagsOf { });
+    optimizeFlag =
+      lib.hasInfix "-Og" (cflagsOf {
+        optimize = "-Og";
+      })
+      && !lib.hasInfix "-O3" (cflagsOf {
+        optimize = "-Og";
+      });
+    werrorOff =
+      !lib.hasInfix "-Werror" (cflagsOf {
+        werror = false;
+      });
+  };
+
   badBuilds = {
     missingImage = !(succeeds (mkBuild generated { }).searchPath.drvPath);
     unusedImage = !(succeeds (mkBuild generated (pds // { "unused.elf" = file; })).searchPath.drvPath);
@@ -689,22 +880,40 @@ let
       && lib.hasInfix ''mr="shared &amp; &lt;region&gt;"'' generated;
     escapedPath = lib.hasInfix ''path="prog &amp; &quot;quote&quot; &apos;tick&apos; $literal.elf"'' generated;
     explicitNonBooleanZero = lib.hasInfix ''priority="0"'' generated;
-    schedulingAndDomain = lib.hasInfix ''budget="250" period="500" passive="true" stack_size="0x2000" cpu="1" domain="0"'' generated;
-    falseAttribute = lib.hasInfix ''perms="rx" cached="false" setvar_vaddr="shared_vaddr"'' generated;
+    schedulingAndDomain = lib.hasInfix ''budget="250" period="500" passive="true" stack_size="0x2000" cpu="1" smc="true" fpu="false" domain="0"'' generated;
+    falseAttribute = lib.hasInfix ''perms="rx" cached="false" setvar_vaddr="shared_vaddr" setvar_size="shared_size"'' generated;
     irqA = lib.hasInfix ''irq="10" id="1" trigger="edge" setvar_id="auto_irq"'' generated;
     irqUpperBound = lib.hasInfix ''irq="11" id="61" trigger="level"'' generated;
     channelA = lib.hasInfix ''pd="a &amp; b" id="2"'' generated;
     channelB = lib.hasInfix ''pd="b" id="0"'' generated;
-    channelExplicitAttrs = lib.hasInfix ''pd="a &amp; b" id="0" pp="true" notify="false" setvar_id="ch_to_b"'' generated;
+    channelExplicitAttrs = lib.hasInfix ''pd="a &amp; b" id="0" pp="false" notify="false" setvar_id="ch_to_b"'' generated;
+    channelCaller = lib.hasInfix ''pd="b" id="1" pp="true" notify="true" setvar_id="ch_from_a"'' generated;
   };
 
   failures =
     lib.attrNames (lib.filterAttrs (_: args: !(succeeds (mkSystemDescription args))) validSystems)
     ++ lib.attrNames (lib.filterAttrs (_: args: succeeds (mkSystemDescription args)) invalidSystems)
-    ++ lib.attrNames (lib.filterAttrs (_: passed: !passed) (rendering // badBuilds));
+    ++ lib.attrNames (lib.filterAttrs (_: passed: !passed) (rendering // builds // badBuilds));
 
   generatedSearchPath = (mkBuild generated pds).searchPath;
   manualSearchPath = (mkBuild manual manualPds).searchPath;
+  # The Microkit tool accepts the attributes the generator renders.
+  toolAttrs =
+    let
+      hello = samplePd { };
+    in
+    (buildSystem {
+      name = "tool-attrs";
+      board = "qemu_virt_aarch64";
+      system = mkSystemDescription {
+        protectionDomains.sample = {
+          inherit (hello) programImage;
+          smc = true;
+          fpu = false;
+        };
+      };
+      pds = [ hello ];
+    }).image;
   pathSearchPath = (mkBuild pathFixture { "dir.elf" = dirPd; }).searchPath;
 in
 assert builtins.isPath pathFixture;
@@ -717,5 +926,6 @@ pkgs.runCommand "nix-sel4-system-description-check" { } ''
   done
   test "$(readlink "${manualSearchPath}"/${lib.escapeShellArg secondImage})" = "${file}"
   test "$(readlink "${pathSearchPath}/dir.elf")" = "${dirPd}/dir.elf"
+  test -f "${toolAttrs}/loader.img"
   touch "$out"
 ''

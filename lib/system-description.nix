@@ -10,8 +10,10 @@
   # name -> {
   #   programImage,
   #   priority ? null, budget ? null, period ? null, passive ? null,
-  #   stackSize ? null, cpu ? null, domain ? null,
-  #   maps ? [ { mr, vaddr, perms ? "rw", cached ? null, setvarVaddr ? null } ],
+  #   stackSize ? null, cpu ? null, smc ? null, fpu ? null, domain ? null,
+  #   maps ? [
+  #     { mr, vaddr, perms ? "rw", cached ? null, setvarVaddr ? null, setvarSize ? null }
+  #   ],
   #   irqs ? [ { irq, id ? null, trigger ? null, setvarId ? null } ],
   # }
   protectionDomains,
@@ -23,6 +25,7 @@ let
   inherit (import ./xml.nix { inherit lib; }) escapeAttribute;
 
   maxId = 61;
+  maxPds = 63;
   maxAddress = 9223372036854775807;
   hex = n: "0x${lib.toHexString n}";
 
@@ -45,11 +48,65 @@ let
     ch:
     lib.throwIf (
       !lib.isAttrs ch || !(ch ? ends) || !lib.isList ch.ends
-    ) "nix-sel4: each channel must define an 'ends' list" true;
+    ) "nix-sel4: each channel must define an 'ends' list" (checkAllowedAttrs "a channel" [ "ends" ] ch);
 
   normalizedChannels = map (ch: map (e: if lib.isString e then { pd = e; } else e) ch.ends) channels;
 
   # --- validation -----------------------------------------------------------
+
+  checkAllowedAttrs =
+    label: allowed: set:
+    let
+      unknown = lib.subtractLists allowed (lib.attrNames set);
+    in
+    lib.throwIf (unknown != [ ])
+      "nix-sel4: ${label} has unknown attributes: ${lib.concatStringsSep ", " unknown} (supported: ${lib.concatStringsSep ", " allowed})"
+      true;
+
+  memoryRegionAttrs = [
+    "size"
+    "pageSize"
+    "physAddr"
+  ];
+
+  pdAttrs = [
+    "programImage"
+    "priority"
+    "budget"
+    "period"
+    "passive"
+    "stackSize"
+    "cpu"
+    "smc"
+    "fpu"
+    "domain"
+    "maps"
+    "irqs"
+  ];
+
+  mapAttrNames = [
+    "mr"
+    "vaddr"
+    "perms"
+    "cached"
+    "setvarVaddr"
+    "setvarSize"
+  ];
+
+  irqAttrs = [
+    "irq"
+    "id"
+    "trigger"
+    "setvarId"
+  ];
+
+  channelEndAttrs = [
+    "pd"
+    "id"
+    "pp"
+    "notify"
+    "setvarId"
+  ];
 
   validCIdentifier = s: lib.isString s && builtins.match "^[A-Za-z_][A-Za-z0-9_]*$" s != null;
 
@@ -83,55 +140,66 @@ let
   checkMemoryRegion =
     name: mr:
     lib.throwIf (!lib.isAttrs mr) "nix-sel4: memory region '${name}' must be an attribute set" (
-      let
-        size = mr.size or null;
-        alignment = pageSize mr;
-        address = mr.physAddr or null;
-      in
-      lib.throwIf (!lib.isInt size || size <= 0)
-        "nix-sel4: memory region '${name}' must have a positive integer size"
-        (
-          lib.throwIf
-            (!lib.isInt alignment || alignment < 4096 || builtins.bitAnd alignment (alignment - 1) != 0)
-            "nix-sel4: pageSize of memory region '${name}' must be a power of two of at least 4096 bytes"
-            (
-              lib.throwIf (lib.mod size alignment != 0)
-                "nix-sel4: size of memory region '${name}' must be a multiple of its page size (${toString alignment} bytes)"
-                (address == null || checkSpan "physAddr of memory region '${name}'" address size alignment)
-            )
-        )
+      checkAllowedAttrs "memory region '${name}'" memoryRegionAttrs mr
+      && (
+        let
+          size = mr.size or null;
+          alignment = pageSize mr;
+          address = mr.physAddr or null;
+        in
+        lib.throwIf (!lib.isInt size || size <= 0)
+          "nix-sel4: memory region '${name}' must have a positive integer size"
+          (
+            lib.throwIf
+              (!lib.isInt alignment || alignment < 4096 || builtins.bitAnd alignment (alignment - 1) != 0)
+              "nix-sel4: pageSize of memory region '${name}' must be a power of two of at least 4096 bytes"
+              (
+                lib.throwIf (lib.mod size alignment != 0)
+                  "nix-sel4: size of memory region '${name}' must be a multiple of its page size (${toString alignment} bytes)"
+                  (address == null || checkSpan "physAddr of memory region '${name}'" address size alignment)
+              )
+          )
+      )
     );
 
   checkMap =
     pdName: m:
     lib.throwIf (!lib.isAttrs m) "nix-sel4: each map in PD '${pdName}' must be an attribute set" (
-      let
-        mr = m.mr or null;
-        perms = m.perms or null;
-        cached = m.cached or null;
-        setvarVaddr = m.setvarVaddr or null;
-        label = "map '${toString mr}' in PD '${pdName}'";
-      in
-      lib.throwIf (!lib.isString mr) "nix-sel4: a map in PD '${pdName}' has no string mr" (
-        lib.throwIf (!lib.elem mr mrNames)
-          "nix-sel4: a map in PD '${pdName}' refers to the undefined memory region '${mr}'"
-          (
-            lib.throwIf (perms != null && !validPerms perms)
-              "nix-sel4: perms of ${label} must combine 'r', 'w', 'x' without duplicates and cannot be write-only ('w')"
-              (
-                lib.throwIf (cached != null && !lib.isBool cached) "nix-sel4: cached of ${label} must be a boolean"
-                  (
-                    lib.throwIf (setvarVaddr != null && !validCIdentifier setvarVaddr)
-                      "nix-sel4: setvarVaddr of ${label} must be a valid C identifier"
-                      (
-                        let
-                          region = memoryRegions.${mr};
-                        in
-                        checkSpan "vaddr of ${label}" (m.vaddr or null) region.size (pageSize region)
-                      )
-                  )
-              )
-          )
+      checkAllowedAttrs "a map in PD '${pdName}'" mapAttrNames m
+      && (
+        let
+          mr = m.mr or null;
+          perms = m.perms or null;
+          cached = m.cached or null;
+          setvarVaddr = m.setvarVaddr or null;
+          setvarSize = m.setvarSize or null;
+          label = "map '${toString mr}' in PD '${pdName}'";
+        in
+        lib.throwIf (!lib.isString mr) "nix-sel4: a map in PD '${pdName}' has no string mr" (
+          lib.throwIf (!lib.elem mr mrNames)
+            "nix-sel4: a map in PD '${pdName}' refers to the undefined memory region '${mr}'"
+            (
+              lib.throwIf (perms != null && !validPerms perms)
+                "nix-sel4: perms of ${label} must combine 'r', 'w', 'x' without duplicates and cannot be write-only ('w')"
+                (
+                  lib.throwIf (cached != null && !lib.isBool cached) "nix-sel4: cached of ${label} must be a boolean"
+                    (
+                      lib.throwIf (setvarVaddr != null && !validCIdentifier setvarVaddr)
+                        "nix-sel4: setvarVaddr of ${label} must be a valid C identifier"
+                        (
+                          lib.throwIf (setvarSize != null && !validCIdentifier setvarSize)
+                            "nix-sel4: setvarSize of ${label} must be a valid C identifier"
+                            (
+                              let
+                                region = memoryRegions.${mr};
+                              in
+                              checkSpan "vaddr of ${label}" (m.vaddr or null) region.size (pageSize region)
+                            )
+                        )
+                    )
+                )
+            )
+        )
       )
     );
 
@@ -149,89 +217,101 @@ let
   checkIrq =
     pd: irq:
     lib.throwIf (!lib.isAttrs irq) "nix-sel4: each IRQ in PD '${pd}' must be an attribute set" (
-      let
-        trigger = irq.trigger or null;
-        setvarId = irq.setvarId or null;
-      in
-      lib.throwIf (!(irq ? irq) || !lib.isInt irq.irq || irq.irq < 0)
-        "nix-sel4: IRQ in PD '${pd}' must have a non-negative integer irq number"
-        (
-          lib.throwIf
-            (trigger != null && (!lib.isString trigger || (trigger != "level" && trigger != "edge")))
-            "nix-sel4: IRQ trigger in PD '${pd}' must be 'level' or 'edge'"
-            (
-              lib.throwIf (
-                setvarId != null && !validCIdentifier setvarId
-              ) "nix-sel4: IRQ setvarId in PD '${pd}' must be a valid C identifier" true
-            )
-        )
+      checkAllowedAttrs "an IRQ in PD '${pd}'" irqAttrs irq
+      && (
+        let
+          trigger = irq.trigger or null;
+          setvarId = irq.setvarId or null;
+        in
+        lib.throwIf (!(irq ? irq) || !lib.isInt irq.irq || irq.irq < 0)
+          "nix-sel4: IRQ in PD '${pd}' must have a non-negative integer irq number"
+          (
+            lib.throwIf
+              (trigger != null && (!lib.isString trigger || (trigger != "level" && trigger != "edge")))
+              "nix-sel4: IRQ trigger in PD '${pd}' must be 'level' or 'edge'"
+              (
+                lib.throwIf (
+                  setvarId != null && !validCIdentifier setvarId
+                ) "nix-sel4: IRQ setvarId in PD '${pd}' must be a valid C identifier" true
+              )
+          )
+      )
     );
 
   checkPd =
     name: pd:
     lib.throwIf (!lib.isAttrs pd) "nix-sel4: PD '${name}' must be an attribute set" (
-      let
-        priority = pd.priority or null;
-        budget = pd.budget or null;
-        period = pd.period or null;
-        passive = pd.passive or null;
-        stackSize = pd.stackSize or null;
-        cpu = pd.cpu or null;
-        domain = pd.domain or null;
-        image = pd.programImage or null;
-        maps = pd.maps or [ ];
-        irqs = pd.irqs or [ ];
-      in
-      lib.throwIf (!lib.isString image || image == "")
-        "nix-sel4: PD '${name}' must have a non-empty programImage"
-        (
-          lib.throwIf (priority != null && (!lib.isInt priority || priority < 0 || priority > 254))
-            "nix-sel4: priority of PD '${name}' must be an integer from 0 to 254"
-            (
-              lib.throwIf (budget != null && (!lib.isInt budget || budget <= 0))
-                "nix-sel4: budget of PD '${name}' must be a positive integer"
-                (
-                  lib.throwIf (period != null && (!lib.isInt period || period <= 0))
-                    "nix-sel4: period of PD '${name}' must be a positive integer"
-                    (
-                      lib.throwIf (budget != null && period != null && budget > period)
-                        "nix-sel4: budget (${toString budget}) of PD '${name}' must not exceed period (${toString period})"
-                        (
-                          lib.throwIf (passive != null && !lib.isBool passive)
-                            "nix-sel4: passive of PD '${name}' must be a boolean"
-                            (
-                              lib.throwIf
-                                (stackSize != null && (!lib.isInt stackSize || stackSize < 4096 || lib.mod stackSize 4096 != 0))
-                                "nix-sel4: stackSize of PD '${name}' must be an integer multiple of 4096 bytes (at least 4096)"
-                                (
-                                  lib.throwIf (cpu != null && (!lib.isInt cpu || cpu < 0))
-                                    "nix-sel4: cpu of PD '${name}' must be a non-negative integer"
-                                    (
-                                      lib.throwIf (domain != null && (!lib.isInt domain || domain < 0))
-                                        "nix-sel4: domain of PD '${name}' must be a non-negative integer"
-                                        (
-                                          lib.throwIf (!lib.isList maps) "nix-sel4: maps of PD '${name}' must be a list" (
-                                            lib.throwIf (!lib.isList irqs) "nix-sel4: irqs of PD '${name}' must be a list" (
-                                              lib.all (checkMap name) maps
-                                              && lib.all (checkIrq name) irqs
-                                              && checkOverlap "maps in PD '${name}'" (
-                                                map (m: {
-                                                  name = m.mr;
-                                                  start = m.vaddr;
-                                                  end = m.vaddr + memoryRegions.${m.mr}.size;
-                                                }) maps
+      checkAllowedAttrs "PD '${name}'" pdAttrs pd
+      && (
+        let
+          priority = pd.priority or null;
+          budget = pd.budget or null;
+          period = pd.period or null;
+          passive = pd.passive or null;
+          stackSize = pd.stackSize or null;
+          cpu = pd.cpu or null;
+          smc = pd.smc or null;
+          fpu = pd.fpu or null;
+          domain = pd.domain or null;
+          image = pd.programImage or null;
+          maps = pd.maps or [ ];
+          irqs = pd.irqs or [ ];
+        in
+        lib.throwIf (!lib.isString image || image == "")
+          "nix-sel4: PD '${name}' must have a non-empty programImage"
+          (
+            lib.throwIf (priority != null && (!lib.isInt priority || priority < 0 || priority > 254))
+              "nix-sel4: priority of PD '${name}' must be an integer from 0 to 254"
+              (
+                lib.throwIf (budget != null && (!lib.isInt budget || budget <= 0))
+                  "nix-sel4: budget of PD '${name}' must be a positive integer"
+                  (
+                    lib.throwIf (period != null && (!lib.isInt period || period <= 0))
+                      "nix-sel4: period of PD '${name}' must be a positive integer"
+                      (
+                        lib.throwIf (budget != null && period != null && budget > period)
+                          "nix-sel4: budget (${toString budget}) of PD '${name}' must not exceed period (${toString period})"
+                          (
+                            lib.throwIf (passive != null && !lib.isBool passive)
+                              "nix-sel4: passive of PD '${name}' must be a boolean"
+                              (
+                                lib.throwIf
+                                  (stackSize != null && (!lib.isInt stackSize || stackSize < 4096 || lib.mod stackSize 4096 != 0))
+                                  "nix-sel4: stackSize of PD '${name}' must be an integer multiple of 4096 bytes (at least 4096)"
+                                  (
+                                    lib.throwIf (cpu != null && (!lib.isInt cpu || cpu < 0))
+                                      "nix-sel4: cpu of PD '${name}' must be a non-negative integer"
+                                      (
+                                        lib.throwIf (smc != null && !lib.isBool smc) "nix-sel4: smc of PD '${name}' must be a boolean" (
+                                          lib.throwIf (fpu != null && !lib.isBool fpu) "nix-sel4: fpu of PD '${name}' must be a boolean" (
+                                            lib.throwIf (domain != null && (!lib.isInt domain || domain < 0))
+                                              "nix-sel4: domain of PD '${name}' must be a non-negative integer"
+                                              (
+                                                lib.throwIf (!lib.isList maps) "nix-sel4: maps of PD '${name}' must be a list" (
+                                                  lib.throwIf (!lib.isList irqs) "nix-sel4: irqs of PD '${name}' must be a list" (
+                                                    lib.all (checkMap name) maps
+                                                    && lib.all (checkIrq name) irqs
+                                                    && checkOverlap "maps in PD '${name}'" (
+                                                      map (m: {
+                                                        name = m.mr;
+                                                        start = m.vaddr;
+                                                        end = m.vaddr + memoryRegions.${m.mr}.size;
+                                                      }) maps
+                                                    )
+                                                  )
+                                                )
                                               )
-                                            )
                                           )
                                         )
-                                    )
-                                )
-                            )
-                        )
-                    )
-                )
-            )
-        )
+                                      )
+                                  )
+                              )
+                          )
+                      )
+                  )
+              )
+          )
+      )
     );
 
   checkChannelEnd =
@@ -241,7 +321,8 @@ let
       (
         lib.throwIf (!lib.elem end.pd pdNames) "nix-sel4: a channel end refers to undefined PD '${end.pd}'"
           (
-            lib.throwIf ((end.pp or null) != null && !lib.isBool end.pp)
+            checkAllowedAttrs "a channel end for PD '${end.pd}'" channelEndAttrs end
+            && (lib.throwIf ((end.pp or null) != null && !lib.isBool end.pp)
               "nix-sel4: channel end pp for PD '${end.pd}' must be a boolean"
               (
                 lib.throwIf ((end.notify or null) != null && !lib.isBool end.notify)
@@ -252,8 +333,23 @@ let
                     ) "nix-sel4: channel end setvarId for PD '${end.pd}' must be a valid C identifier" true
                   )
               )
+            )
           )
       );
+
+  priorityOf =
+    name:
+    let
+      priority = protectionDomains.${name}.priority or null;
+    in
+    if priority == null then 0 else priority;
+
+  # `caller` sets pp = true: it calls a protected procedure of `callee`.
+  checkCallPriority =
+    caller: callee:
+    lib.throwIf ((caller.pp or null) == true && priorityOf caller.pd >= priorityOf callee.pd)
+      "nix-sel4: PD '${caller.pd}' (priority ${toString (priorityOf caller.pd)}) can only call protected procedures of a PD with a strictly higher priority, but '${callee.pd}' has priority ${toString (priorityOf callee.pd)}"
+      true;
 
   checkChannel =
     ends:
@@ -265,9 +361,9 @@ let
           endB = lib.elemAt ends 1;
         in
         lib.throwIf (endA.pd == endB.pd) "nix-sel4: channel cannot connect PD '${endA.pd}' to itself" (
-          lib.throwIf (
-            (endA.pp or false) && (endB.pp or false)
-          ) "nix-sel4: channel between '${endA.pd}' and '${endB.pd}' cannot set pp = true on both ends" true
+          lib.throwIf ((endA.pp or null) == true && (endB.pp or null) == true)
+            "nix-sel4: channel between '${endA.pd}' and '${endB.pd}' cannot set pp = true on both ends"
+            (checkCallPriority endA endB && checkCallPriority endB endA)
         )
       )
     );
@@ -296,7 +392,10 @@ let
         lib.throwIf (!lib.isAttrs protectionDomains) "nix-sel4: protectionDomains must be an attribute set"
           (
             lib.throwIf (!lib.isList channels) "nix-sel4: channels must be a list" (
-              lib.all lib.id (lib.mapAttrsToList checkMemoryRegion memoryRegions)
+              lib.throwIf (pdNames == [ ] || lib.length pdNames > maxPds)
+                "nix-sel4: a system must have 1 to ${toString maxPds} protection domains, got ${toString (lib.length pdNames)}"
+                true
+              && lib.all lib.id (lib.mapAttrsToList checkMemoryRegion memoryRegions)
               && checkOverlap "fixed physical memory regions" (
                 lib.mapAttrsToList (name: mr: {
                   inherit name;
@@ -407,7 +506,7 @@ let
     in
     "        <map${attr "mr" m.mr}${hexAttr "vaddr" m.vaddr}${attr "perms" perms}${
               attr "cached" (m.cached or null)
-            }${attr "setvar_vaddr" (m.setvarVaddr or null)} />";
+            }${attr "setvar_vaddr" (m.setvarVaddr or null)}${attr "setvar_size" (m.setvarSize or null)} />";
 
   renderIrq =
     i:
@@ -423,7 +522,9 @@ let
               attr "budget" (pd.budget or null)
             }${attr "period" (pd.period or null)}${attr "passive" (pd.passive or null)}${
               hexAttr "stack_size" (pd.stackSize or null)
-            }${attr "cpu" (pd.cpu or null)}${attr "domain" (pd.domain or null)}>"
+            }${attr "cpu" (pd.cpu or null)}${attr "smc" (pd.smc or null)}${attr "fpu" (pd.fpu or null)}${
+              attr "domain" (pd.domain or null)
+            }>"
         "        <program_image${attr "path" pd.programImage} />"
       ]
       ++ map renderMap (pd.maps or [ ])

@@ -15,6 +15,10 @@
   sdk ? microkit-sdk,
   # Source files relative to `src`. Defaults to every .c / .s / .S under `src`.
   sources ? null,
+  # Optimization flag passed to the compiler.
+  optimize ? "-O3",
+  # Turn compiler warnings into errors.
+  werror ? true,
   extraCFlags ? [ ],
   extraLDFlags ? [ ],
   extraLibs ? [ ],
@@ -28,7 +32,7 @@ let
       "nix-sel4: protection domain name '${toString name}' must match ^[A-Za-z0-9][A-Za-z0-9._+-]*$"
       true;
 
-  boardInfo = resolveBoard board config;
+  boardInfo = resolveBoard sdk board config;
 
   validSourcePath =
     path:
@@ -59,9 +63,7 @@ let
     riscv64 = pkgsCross.riscv64-embedded;
   };
 
-  crossPkgs =
-    toolchains.${boardInfo.arch}
-      or (throw "nix-sel4: no supported cross toolchain for arch '${boardInfo.arch}' (supported: ${lib.concatStringsSep ", " (lib.attrNames toolchains)})");
+  crossPkgs = toolchains.${boardInfo.arch};
 
   archCFlags =
     {
@@ -83,10 +85,12 @@ let
     "-nostdlib"
     "-ffreestanding"
     "-g"
-    "-O3"
+    optimize
     "-Wall"
     "-Wno-unused-function"
-    "-Werror"
+  ]
+  ++ lib.optional werror "-Werror"
+  ++ [
     "-I${boardDir}/include"
     "-I."
   ]

@@ -23,5 +23,5 @@ microkitTools.buildSystem {
     };
   };
 
-  pds.${hello.programImage} = hello;
+  pds = [ hello ];
 }
