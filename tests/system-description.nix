@@ -3,6 +3,7 @@
 let
   inherit (pkgs) lib;
   inherit (pkgs.microkitTools) buildProtectionDomain buildSystem mkSystemDescription;
+  inherit (import ../lib/xml.nix { inherit lib; }) imagePaths;
 
   image = "prog & \"quote\" 'tick' $literal.elf";
   secondImage = "partner $2.elf";
@@ -890,10 +891,47 @@ let
     channelCaller = lib.hasInfix ''pd="b" id="1" pp="true" notify="true" setvar_id="ch_from_a"'' generated;
   };
 
+  # Check the discovered names directly: through buildSystem, a wrong name also
+  # fails as a missing or invalid pds entry.
+  discovery =
+    let
+      withPath = path: ''<system><program_image path="${path}" /></system>'';
+      ghost = ''<program_image path="ghost.elf" />'';
+      real = ''<program_image path="real.elf" />'';
+      onlyReal = cdata: imagePaths "<system><![CDATA[${cdata}]]>${real}</system>" == [ "real.elf" ];
+      literalEntity = mkSystemDescription validSystems.ampLiteralInImage;
+    in
+    {
+      cdataTrailingBrackets = lib.all (
+        count: onlyReal (ghost + lib.concatStrings (lib.replicate count "]"))
+      ) (lib.range 0 4);
+      cdataInnerBrackets = lib.all (text: onlyReal (text + ghost)) [
+        "]"
+        "]>"
+        "]]"
+        "]]]x"
+      ];
+      cdataSiblings =
+        imagePaths "<system><![CDATA[${ghost}]]]>${real}<![CDATA[${ghost}]]]]></system>" == [ "real.elf" ];
+      encodedSlashDecoded = imagePaths (withPath "..&#x2f;test.elf") == [ "../test.elf" ];
+      nullCharRefDecRejected = !(succeeds (imagePaths (withPath "bad&#0;.elf")));
+      nullCharRefHexRejected = !(succeeds (imagePaths (withPath "bad&#x0;.elf")));
+      outOfRangeCharRefRejected = !(succeeds (imagePaths (withPath "bad&#x100;.elf")));
+      unknownXmlEntityRejected = !(succeeds (imagePaths (withPath "bad&unknown;.elf")));
+      literalEntityEscaped = lib.hasInfix ''path="literal&amp;#38;.elf"'' literalEntity;
+      literalEntityRoundTrip =
+        imagePaths literalEntity == [
+          "literal&#38;.elf"
+          "b.elf"
+        ];
+    };
+
   failures =
     lib.attrNames (lib.filterAttrs (_: args: !(succeeds (mkSystemDescription args))) validSystems)
     ++ lib.attrNames (lib.filterAttrs (_: args: succeeds (mkSystemDescription args)) invalidSystems)
-    ++ lib.attrNames (lib.filterAttrs (_: passed: !passed) (rendering // builds // badBuilds));
+    ++ lib.attrNames (
+      lib.filterAttrs (_: passed: !passed) (rendering // discovery // builds // badBuilds)
+    );
 
   generatedSearchPath = (mkBuild generated pds).searchPath;
   manualSearchPath = (mkBuild manual manualPds).searchPath;
@@ -914,6 +952,13 @@ let
       };
       pds = [ hello ];
     }).image;
+  # Automatic discovery accepts any file name, including one with a newline.
+  newlineSourcePd = samplePd {
+    src = pkgs.runCommand "newline-source" { } ''
+      mkdir -p "$out"
+      cp ${../examples/hello/src/hello.c} "$out"/$'a\nb.c'
+    '';
+  };
   pathSearchPath = (mkBuild pathFixture { "dir.elf" = dirPd; }).searchPath;
 in
 assert builtins.isPath pathFixture;
@@ -927,5 +972,6 @@ pkgs.runCommand "nix-sel4-system-description-check" { } ''
   test "$(readlink "${manualSearchPath}"/${lib.escapeShellArg secondImage})" = "${file}"
   test "$(readlink "${pathSearchPath}/dir.elf")" = "${dirPd}/dir.elf"
   test -f "${toolAttrs}/loader.img"
+  test -f "${newlineSourcePd}/sample.elf"
   touch "$out"
 ''

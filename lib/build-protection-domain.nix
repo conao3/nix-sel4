@@ -124,7 +124,7 @@ lib.seq nameOk (
             srcFiles=(${lib.escapeShellArgs sources})
           ''}
           ${lib.optionalString (sources == null) ''
-            mapfile -t srcFiles < <(find . -type f \( -name '*.c' -o -name '*.s' -o -name '*.S' \) -printf '%P\n' | sort)
+            mapfile -d "" -t srcFiles < <(find . -type f \( -name '*.c' -o -name '*.s' -o -name '*.S' \) -printf '%P\0' | sort -z)
           ''}
 
           if [ ''${#srcFiles[@]} -eq 0 ]; then

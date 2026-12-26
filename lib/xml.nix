@@ -124,7 +124,7 @@ in
     let
       withoutText = lib.concatStringsSep " " (
         lib.filter lib.isString (
-          builtins.split ''<!--([^-]|-[^-])*-->|<!\[CDATA\[([^]]|][^]]|]][^>])*]]>|<\?([^?]|\?[^>])*\?>'' xml
+          builtins.split ''<!--([^-]|-[^-])*-->|<!\[CDATA\[([^]]|][^]]|]]+[^]>])*]]+>|<\?([^?]|\?[^>])*\?>'' xml
         )
       );
       attrs = ''([[:space:]]+[^[:space:]<>=/]+[[:space:]]*=[[:space:]]*("[^"]*"|'[^']*'))*'';
