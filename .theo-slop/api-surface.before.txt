@@ -1,0 +1,27 @@
+Static snapshot 22d26e8da753d65a7c72296a9d0ebd3936882fc5
+Hosts S = x86_64-linux, aarch64-linux, aarch64-darwin
+overlays.default provides microkit-sdk and microkitTools
+legacyPackages.S = nixpkgs with overlays.default
+packages.S = microkit-sdk, hello-image, hello-report, hello-qemu, pingpong-image, pingpong-report, pingpong-qemu, default (hello-qemu)
+apps.S = hello-qemu, pingpong-qemu, default (hello-qemu)
+templates.default exports packages.S.image, report, default (QEMU)
+devShells.S.default provides MICROKIT_SDK, SDK, QEMU, make and cross compilers
+formatter.S = nixfmt
+checks.S = microkit-sdk, boards-sync, shellcheck-update, system-description, hello-release, hello-boots-smp, template-boots, pingpong-boots, pingpong-boots-qemu_virt_riscv64, hello-boots-<each qemuBoards key>
+
+microkitTools
+  boards = board -> { arch, configs, qemu? = { package, binary, mkArgs } }
+  qemuBoards = qemu_virt_aarch64, qemu_virt_aarch64_el1, qemu_virt_riscv64
+  buildProtectionDomain { name, board, src, config ? "debug", sdk ? microkit-sdk, sources ? null, optimize ? "-O3", werror ? true, extraCFlags ? [], extraLDFlags ? [], extraLibs ? [], nativeBuildInputs ? [], meta ? {} }
+    -> derivation with programImage, board, config, arch
+  buildSystem { name, board, system, config ? "debug", pds ? {}, sdk ? microkit-sdk, extraFlags ? [] }
+    system = XML string or path, pds = list or image-keyed set
+    -> { image, report, boardInfo, sdk, searchPath, qemu? }
+  mkSystemDescription { protectionDomains, memoryRegions ? {}, channels ? [] } -> XML string
+    protectionDomains.<name> = { programImage, priority?, budget?, period?, passive?, stackSize?, cpu?, smc?, fpu?, domain?, maps?, irqs? }
+    maps[] = { mr, vaddr, perms ? "rw", cached?, setvarVaddr?, setvarSize? }
+    irqs[] = { irq, id?, trigger?, setvarId? }
+    memoryRegions.<name> = { size, pageSize?, physAddr? }
+    channels[] = { ends = [ end end ] }
+    end = PD name or { pd, id?, pp?, notify?, setvarId? }
+  Custom SDK passthru.boards extends or overrides boards. Builders support aarch64 and riscv64.

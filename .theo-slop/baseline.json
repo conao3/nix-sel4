@@ -1,0 +1,21 @@
+{
+  "base": "22d26e8da753d65a7c72296a9d0ebd3936882fc5",
+  "environment": "Codex Cloud VM",
+  "suite": "nix flake check -L",
+  "status": "skipped",
+  "reason": "command -v nix exited 1",
+  "runs": 0,
+  "wall_seconds": [],
+  "median_seconds": null,
+  "flaky_tests": null,
+  "checks": [
+    {
+      "command": "bash -n pkgs/update.sh",
+      "exit": 0
+    },
+    {
+      "command": "command -v shellcheck",
+      "exit": 1
+    }
+  ]
+}

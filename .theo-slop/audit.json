@@ -1,0 +1,44 @@
+{
+  "base": "22d26e8da753d65a7c72296a9d0ebd3936882fc5",
+  "stage": 1,
+  "reviewed_files": 18,
+  "scope": "All tracked *.nix, *.c, *.sh and *.system files, plus both workflows and actions.lock",
+  "findings": [
+    {
+      "id": "S1",
+      "category": "XML discovery",
+      "location": "lib/xml.nix:125-132",
+      "evidence": "A CDATA payload ending in ] can expose a phantom image. The body pattern consumes closing brackets in groups that cannot leave the final delimiter intact for ]]]>. A valid system containing only this text has no image elements, yet the scan sees ghost.elf. Verify imagePaths returns [] for the fixture below."
+    },
+    {
+      "id": "S2",
+      "category": "Source discovery",
+      "location": "lib/build-protection-domain.nix:127",
+      "evidence": "Automatic discovery prints one path per line. A single file named with an embedded newline (a followed by LF followed by b.c) becomes two entries and fails the file check. Compare automatic discovery with an explicit single-element sources list. NUL separation would preserve the name."
+    },
+    {
+      "id": "S3",
+      "category": "Masked rejection",
+      "location": "tests/system-description.nix:764-770",
+      "evidence": "encodedSlash supplies ../test.elf as the provider key. That key alone fails invalidImages in lib/build-system.nix:68-77 even if the decoder leaves the entity intact. Check imagePaths directly for the decoded slash."
+    },
+    {
+      "id": "S4",
+      "category": "Masked rejection",
+      "location": "tests/system-description.nix:771-798",
+      "evidence": "nullCharRefDec, nullCharRefHex, outOfRangeCharRef and unknownXmlEntity supply empty pds. If decoding returns a literal filename, missing-image validation still throws. Force imagePaths independently and require rejection there."
+    },
+    {
+      "id": "S5",
+      "category": "Weak assertion",
+      "location": "tests/system-description.nix:178-180",
+      "evidence": "ampLiteralInImage checks only successful evaluation. Losing the literal ampersand through premature decoding still passes. Assert the rendered path contains literal&amp;#38;.elf and the decoded path equals the original."
+    },
+    {
+      "id": "S6",
+      "category": "Duplicated validation",
+      "location": "lib/build-protection-domain.nix:30 and lib/build-system.nix:26",
+      "evidence": "Both builders implement the same type and name pattern check. A shared predicate could keep accepted names consistent while preserving the two diagnostic labels."
+    }
+  ]
+}
