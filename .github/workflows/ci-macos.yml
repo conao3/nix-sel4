@@ -1,0 +1,23 @@
+name: CI macOS
+
+on:
+  schedule:
+    - cron: "49 10 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  darwin-sdk:
+    name: nix build darwin microkit-sdk
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.1
+      - run: nix build --no-link .#packages.aarch64-darwin.microkit-sdk
