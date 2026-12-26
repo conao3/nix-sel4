@@ -1,0 +1,58 @@
+{
+  "stage": 2,
+  "base": "22d26e8da753d65a7c72296a9d0ebd3936882fc5",
+  "auditor_commit": "bba6ee19ae39351496f12e62ca969ad7a72f788b",
+  "summary": {
+    "survived": 5,
+    "disproved": 1,
+    "vetoed": 0
+  },
+  "findings": [
+    {
+      "id": "S1",
+      "status": "survived",
+      "title": "CDATA exposes a phantom image",
+      "location": "lib/xml.nix:125-139, lib/build-system.nix:45-85",
+      "evidence": "I extracted both scanner expressions and expanded attrs from xml.nix. With C++ std::regex in extended mode, I scanned the audit fixture with a real.elf element added after the CDATA. ElementTree found only real.elf for zero through three trailing payload brackets. The scanner found only real.elf for zero and three, but ghost.elf and real.elf for one and two. The body can consume three consecutive brackets together, leaving too few for the delimiter. The manual fixture at tests/system-description.nix:110-131 covers zero trailing brackets. A caller supplying only the real image can therefore hit the missing-provider check. Verify the internal imagePaths result with a real sibling so a fix also preserves the next tag."
+    },
+    {
+      "id": "S2",
+      "status": "survived",
+      "title": "Automatic discovery splits a valid source name",
+      "location": "lib/build-protection-domain.nix:37-57,123-145",
+      "evidence": "README.md promises every .c, .s and .S file under src. In a temporary tree containing only a<LF>b.c, the builder's exact find, sort and mapfile line returned two entries, a and b.c. The first failed the file guard. A single quoted array element passed that guard. The explicit path validator excludes empty, dot and parent segments but permits LF. The source tests at tests/system-description.nix:865-868 cover invalid paths only. Preserve sorting and use NUL delimiters throughout automatic discovery. This probe stops before compilation."
+    },
+    {
+      "id": "S3",
+      "status": "survived",
+      "title": "encodedSlash can fail on the provider alone",
+      "location": "tests/system-description.nix:149,764-770, lib/build-system.nix:65-85",
+      "evidence": "Assume just &#x2f; stays literal. The provider key ../test.elf still puts a slash in the union of declared and provided names. invalidImages then throws and the negated succeeds check passes. The manual positive fixture exercises hex space, so it catches wholesale loss of hex decoding but cannot exclude this narrower regression. Keep the public rejection test and independently require imagePaths to return exactly [ \"../test.elf\" ] for this input."
+    },
+    {
+      "id": "S4",
+      "status": "survived",
+      "title": "Four invalid references can fail on missing providers",
+      "location": "tests/system-description.nix:771-798, lib/xml.nix:54-115, lib/build-system.nix:72-85",
+      "evidence": "The current decoder rejects &#0;, &#x0;, &#x100; and &unknown;. If any one were preserved literally, the resulting nonempty filename would have no matching key in the empty pds set. The missing check would throw before searchPath is returned. tryEval records the same failure either way. Dropping the entire tag would instead be detectable. Deep-force imagePaths directly for each case and require failure there. The 0x100 value exceeds this decoder's supported range, though XML permits it."
+    },
+    {
+      "id": "S5",
+      "status": "survived",
+      "title": "Literal entity text lacks a round-trip assertion",
+      "location": "tests/system-description.nix:178-180,877-899, lib/system-description.nix:40,528",
+      "evidence": "The validSystems loop forces generation but never checks the value for literal&#38;.elf. A renderer that treated this sequence as already escaped would still return a string. The separate escapedPath and generatedSearchPath checks use an ordinary ampersand followed by a space. They do not exercise this ambiguity. Require path=\"literal&amp;#38;.elf\" in the generated XML and check that discovery recovers literal&#38;.elf alongside b.elf, which withSimple retains. This is a test defect only."
+    },
+    {
+      "id": "S6",
+      "status": "disproved",
+      "title": "Keep the local name checks",
+      "location": "lib/build-protection-domain.nix:30-33, lib/build-system.nix:26-28",
+      "evidence": "The type guard and pattern coincide, but both checks run at distinct public entry points with different diagnostics. The protection domain name determines an ELF filename while the system name labels build outputs. Invalid-name tests at tests/system-description.nix:818-826,863-864 exercise both. Neither check is dead. Sharing the predicate would add coupling without correcting behavior or demonstrating a speedup."
+    }
+  ],
+  "verification": "Nix was unavailable. The XML and Bash probes ran independently of Nix. The test verdicts follow from tracing evaluation and counterexamples in the pinned code. No native Nix evaluation, SDK build, QEMU run or timing claim is included.",
+  "api_review": "The overlay in flake.nix exposes lib/default.nix through microkitTools. Keep both builders, mkSystemDescription, boards and qemuBoards intact. The hello and pingpong examples and the standalone template use the builders and generated XML. Handwritten XML and explicit source lists remain supported. Tests can import lib/xml.nix directly without adding an export. All flake outputs and public signatures remain unchanged.",
+  "other_leads": "No finding targets a timeout or cancellation victim. Leave both 0.2 second waits in flake.nix:106,115 intact for polling and late fault detection. The runtime scan has zero paired measurements. The CI cancellation estimate assumes overlapping runs and provides no observed saving. Neither lead establishes a 1.5x win or deterministic test speedup. Both workflows already use the tags in actions.lock.",
+  "WORKFLOW_ACTIONS_LOCK_NEEDED": "no"
+}
